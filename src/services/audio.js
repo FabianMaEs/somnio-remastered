@@ -1,15 +1,19 @@
-// Generador procedural de audio con Web Audio API (100% nativo, sin dependencias)
-class DreamAudioService {
+// Mezclador Multicanal Procedural con Web Audio API
+class DreamMultiChannelAudio {
   constructor() {
     this.ctx = null;
-    this.currentTrack = null;
-    this.gainNode = null;
-    this.nodes = [];
+    this.masterGain = null;
+    this.masterVolume = 1.0;
+    this.channels = {
+      binaural_theta: { isPlaying: false, volume: 0.5, gainNode: null, nodes: [] },
+      rain: { isPlaying: false, volume: 0.5, gainNode: null, nodes: [] },
+      pink_noise: { isPlaying: false, volume: 0.5, gainNode: null, nodes: [] },
+      cosmic_drift: { isPlaying: false, volume: 0.5, gainNode: null, nodes: [] }
+    };
     this.timerId = null;
     this.countdownIntervalId = null;
-    this.isPlaying = false;
-    this.volume = 0.5;
     this.remainingSeconds = 0;
+    this.timerMinutes = 30;
     this.listeners = new Set();
   }
 
@@ -19,12 +23,27 @@ class DreamAudioService {
   }
 
   notify() {
+    const activeChannels = Object.entries(this.channels)
+      .filter(([_, ch]) => ch.isPlaying)
+      .map(([id, _]) => id);
+
+    const channelStates = {};
+    Object.entries(this.channels).forEach(([id, ch]) => {
+      channelStates[id] = {
+        isPlaying: ch.isPlaying,
+        volume: ch.volume
+      };
+    });
+
     const state = {
-      isPlaying: this.isPlaying,
-      currentTrack: this.currentTrack,
+      isPlaying: activeChannels.length > 0,
+      activeChannels,
+      channels: channelStates,
+      masterVolume: this.masterVolume,
       remainingSeconds: this.remainingSeconds,
-      volume: this.volume
+      timerMinutes: this.timerMinutes
     };
+
     this.listeners.forEach(cb => cb(state));
   }
 
@@ -32,104 +51,161 @@ class DreamAudioService {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
   }
 
-  setVolume(val) {
-    this.volume = Math.max(0, Math.min(1, val));
-    if (this.gainNode && this.ctx) {
-      this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+  setMasterVolume(val) {
+    this.masterVolume = Math.max(0, Math.min(1, val));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
     }
     this.notify();
   }
 
-  stop() {
-    if (this.timerId) {
-      clearTimeout(this.timerId);
-      this.timerId = null;
+  setChannelVolume(soundId, val) {
+    const ch = this.channels[soundId];
+    if (!ch) return;
+    ch.volume = Math.max(0, Math.min(1, val));
+    if (ch.gainNode && this.ctx) {
+      ch.gainNode.gain.setValueAtTime(ch.volume, this.ctx.currentTime);
     }
-    if (this.countdownIntervalId) {
-      clearInterval(this.countdownIntervalId);
-      this.countdownIntervalId = null;
-    }
-    this.remainingSeconds = 0;
-    this.nodes.forEach(node => {
-      try {
-        if (node.stop) node.stop();
-        if (node.disconnect) node.disconnect();
-      } catch (e) {
-        // Ignorar errores al desconectar
-      }
-    });
-    this.nodes = [];
-    this.isPlaying = false;
-    this.currentTrack = null;
     this.notify();
   }
 
-  play(soundType, durationMinutes = 0) {
-    this.initContext();
-    this.stop();
+  setTimer(durationMinutes) {
+    this.timerMinutes = durationMinutes;
+    if (this.timerId) clearTimeout(this.timerId);
+    if (this.countdownIntervalId) clearInterval(this.countdownIntervalId);
 
-    this.gainNode = this.ctx.createGain();
-    this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
-    this.gainNode.connect(this.ctx.destination);
+    const hasActive = Object.values(this.channels).some(ch => ch.isPlaying);
 
-    switch (soundType) {
-      case 'binaural_theta':
-        this.createBinauralBeats(216, 6); // 216Hz y 222Hz = 6Hz Theta
-        break;
-      case 'rain':
-        this.createRainSound();
-        break;
-      case 'pink_noise':
-        this.createPinkNoise();
-        break;
-      case 'cosmic_drift':
-        this.createCosmicDrone();
-        break;
-      default:
-        this.createPinkNoise();
-    }
-
-    this.isPlaying = true;
-    this.currentTrack = soundType;
-
-    if (durationMinutes > 0) {
+    if (durationMinutes > 0 && hasActive) {
       this.remainingSeconds = durationMinutes * 60;
       this.countdownIntervalId = setInterval(() => {
         this.remainingSeconds--;
         if (this.remainingSeconds <= 0) {
-          this.stop();
+          this.stopAll();
         } else {
           this.notify();
         }
       }, 1000);
 
       this.timerId = setTimeout(() => {
-        this.stop();
+        this.stopAll();
       }, durationMinutes * 60 * 1000);
     } else {
+      this.remainingSeconds = 0;
+    }
+    this.notify();
+  }
+
+  toggleChannel(soundId) {
+    const ch = this.channels[soundId];
+    if (!ch) return;
+    if (ch.isPlaying) {
+      this.stopChannel(soundId);
+    } else {
+      this.playChannel(soundId);
+    }
+  }
+
+  playChannel(soundId) {
+    this.initContext();
+    const ch = this.channels[soundId];
+    if (!ch || ch.isPlaying) return;
+
+    // Crear GainNode dedicado para este canal
+    const chGain = this.ctx.createGain();
+    chGain.gain.setValueAtTime(ch.volume, this.ctx.currentTime);
+    chGain.connect(this.masterGain);
+    ch.gainNode = chGain;
+
+    switch (soundId) {
+      case 'binaural_theta':
+        ch.nodes = this.createBinauralNodes(chGain);
+        break;
+      case 'rain':
+        ch.nodes = this.createRainNodes(chGain);
+        break;
+      case 'pink_noise':
+        ch.nodes = this.createPinkNoiseNodes(chGain);
+        break;
+      case 'cosmic_drift':
+        ch.nodes = this.createCosmicDroneNodes(chGain);
+        break;
+      default:
+        ch.nodes = [];
+    }
+
+    ch.isPlaying = true;
+
+    // Si hay temporizador configurado y es el primer canal que se enciende
+    const activeCount = Object.values(this.channels).filter(c => c.isPlaying).length;
+    if (activeCount === 1 && this.timerMinutes > 0 && !this.countdownIntervalId) {
+      this.setTimer(this.timerMinutes);
+    } else {
+      this.notify();
+    }
+  }
+
+  stopChannel(soundId) {
+    const ch = this.channels[soundId];
+    if (!ch || !ch.isPlaying) return;
+
+    (ch.nodes || []).forEach(node => {
+      try {
+        if (node.stop) node.stop();
+        if (node.disconnect) node.disconnect();
+      } catch (e) {}
+    });
+
+    if (ch.gainNode) {
+      try { ch.gainNode.disconnect(); } catch (e) {}
+      ch.gainNode = null;
+    }
+
+    ch.nodes = [];
+    ch.isPlaying = false;
+
+    // Si ya no queda ningún canal sonando, pausar temporizador
+    const hasActive = Object.values(this.channels).some(c => c.isPlaying);
+    if (!hasActive) {
+      if (this.timerId) clearTimeout(this.timerId);
+      if (this.countdownIntervalId) clearInterval(this.countdownIntervalId);
       this.remainingSeconds = 0;
     }
 
     this.notify();
   }
 
-  createBinauralBeats(baseFreq, beatFreq) {
+  stopAll() {
+    Object.keys(this.channels).forEach(soundId => {
+      this.stopChannel(soundId);
+    });
+    if (this.timerId) clearTimeout(this.timerId);
+    if (this.countdownIntervalId) clearInterval(this.countdownIntervalId);
+    this.remainingSeconds = 0;
+    this.notify();
+  }
+
+  // Generadores modulares de nodos conectados al gainNode del canal
+  createBinauralNodes(destinationGain) {
     const merger = this.ctx.createChannelMerger(2);
 
     const oscL = this.ctx.createOscillator();
     oscL.type = 'sine';
-    oscL.frequency.setValueAtTime(baseFreq, this.ctx.currentTime);
+    oscL.frequency.setValueAtTime(216, this.ctx.currentTime);
     oscL.connect(merger, 0, 0);
 
     const oscR = this.ctx.createOscillator();
     oscR.type = 'sine';
-    oscR.frequency.setValueAtTime(baseFreq + beatFreq, this.ctx.currentTime);
+    oscR.frequency.setValueAtTime(222, this.ctx.currentTime); // 6Hz beat
     oscR.connect(merger, 0, 1);
 
     const filter = this.ctx.createBiquadFilter();
@@ -137,15 +213,15 @@ class DreamAudioService {
     filter.frequency.setValueAtTime(600, this.ctx.currentTime);
 
     merger.connect(filter);
-    filter.connect(this.gainNode);
+    filter.connect(destinationGain);
 
     oscL.start();
     oscR.start();
 
-    this.nodes.push(oscL, oscR, filter, merger);
+    return [oscL, oscR, filter, merger];
   }
 
-  createPinkNoise() {
+  createPinkNoiseNodes(destinationGain) {
     const bufferSize = this.ctx.sampleRate * 2;
     const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const output = noiseBuffer.getChannelData(0);
@@ -172,13 +248,13 @@ class DreamAudioService {
     filter.frequency.setValueAtTime(800, this.ctx.currentTime);
 
     whiteNoise.connect(filter);
-    filter.connect(this.gainNode);
+    filter.connect(destinationGain);
     whiteNoise.start();
 
-    this.nodes.push(whiteNoise, filter);
+    return [whiteNoise, filter];
   }
 
-  createRainSound() {
+  createRainNodes(destinationGain) {
     const bufferSize = this.ctx.sampleRate * 2;
     const noiseBuffer = this.ctx.createBuffer(2, bufferSize, this.ctx.sampleRate);
     for (let channel = 0; channel < 2; channel++) {
@@ -203,13 +279,13 @@ class DreamAudioService {
 
     noise.connect(bandpass);
     bandpass.connect(lowpass);
-    lowpass.connect(this.gainNode);
+    lowpass.connect(destinationGain);
     noise.start();
 
-    this.nodes.push(noise, bandpass, lowpass);
+    return [noise, bandpass, lowpass];
   }
 
-  createCosmicDrone() {
+  createCosmicDroneNodes(destinationGain) {
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const osc3 = this.ctx.createOscillator();
@@ -229,14 +305,14 @@ class DreamAudioService {
     osc2.connect(filter);
     osc3.connect(filter);
 
-    filter.connect(this.gainNode);
+    filter.connect(destinationGain);
 
     osc1.start();
     osc2.start();
     osc3.start();
 
-    this.nodes.push(osc1, osc2, osc3, filter);
+    return [osc1, osc2, osc3, filter];
   }
 }
 
-export const dreamAudio = new DreamAudioService();
+export const dreamAudio = new DreamMultiChannelAudio();

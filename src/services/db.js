@@ -2,7 +2,7 @@ import seedDreams from '../data/somnio_seed.json';
 import { getMoonPhase } from './moon';
 
 const DB_NAME = 'somnio_remastered_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Incremented for characters field
 const STORE_NAME = 'dreams';
 
 export function extractHashtags(text = '') {
@@ -49,11 +49,17 @@ function openDB() {
   });
 }
 
+// Lista de personajes comunes detectables en migraciones
+const KNOWN_CHARACTERS = new Set([
+  'Daniela', 'Vanessa', 'Carlos', 'Hugo', 'Nacho', 'Sandra', 'Chuy', 'Mamá', 'Papá',
+  'Annie', 'Gaby', 'Sergio', 'Mary', 'Concha', 'Mica', 'Melissa', 'VictoriaP', 'VictoriaS',
+  'América', 'Cecilia', 'Fernando', 'Alejandra', 'Gabriel', 'Maggie', 'Rosa', 'Iván', 'Juan', 'David'
+]);
+
 export const dbService = {
   async init() {
     const dreams = await this.getAllDreams();
     if (dreams.length === 0 && Array.isArray(seedDreams) && seedDreams.length > 0) {
-      console.log('Sembrando base de datos inicial con historial de Somnio...');
       await this.importDreams(seedDreams, true);
     }
     return true;
@@ -68,7 +74,6 @@ export const dbService = {
 
       request.onsuccess = () => {
         const list = request.result || [];
-        // Ordenar por fecha descendente (más recientes primero)
         list.sort((a, b) => b.timestamp - a.timestamp);
         resolve(list);
       };
@@ -91,16 +96,18 @@ export const dbService = {
 
   async saveDream(dreamData) {
     const db = await openDB();
-    const isNew = !dreamData.id;
     const now = Math.floor(Date.now() / 1000);
     const timestamp = dreamData.timestamp || now;
     const dateObj = new Date(timestamp * 1000);
 
     const extractedTags = extractHashtags(dreamData.text || '');
     const userTags = Array.isArray(dreamData.tags) ? dreamData.tags : [];
-    const allTags = Array.from(new Set([...userTags, ...extractedTags]));
+    const allTags = Array.from(new Set([...userTags, ...extractedTags].map(t => t.trim()).filter(Boolean)));
 
-    // Detección automática de tipo lúcido o pesadilla si contiene ciertas etiquetas
+    const userCharacters = Array.isArray(dreamData.characters)
+      ? Array.from(new Set(dreamData.characters.map(c => c.trim()).filter(Boolean)))
+      : [];
+
     let dreamType = dreamData.dreamType || 'normal';
     if (dreamType === 'normal') {
       const lowerTags = allTags.map(t => t.toLowerCase());
@@ -122,6 +129,7 @@ export const dbService = {
       timestamp: timestamp,
       date: dateObj.toISOString(),
       tags: allTags,
+      characters: userCharacters,
       lucidity: Number(dreamData.lucidity) || (dreamType === 'lucid' ? 4 : 1),
       clarity: Number(dreamData.clarity) || 3,
       mood: dreamData.mood || 'neutral',
@@ -184,13 +192,18 @@ export const dbService = {
         if (!ts) {
           ts = Math.floor(Date.now() / 1000);
         } else if (ts > 10000000000) {
-          ts = Math.floor(ts / 1000); // Milisegundos a segundos
+          ts = Math.floor(ts / 1000);
         }
 
         const dateObj = new Date(ts * 1000);
         const userTags = Array.isArray(item.tags) ? item.tags : [];
         const extracted = extractHashtags(item.text || '');
         const combinedTags = Array.from(new Set([...userTags, ...extracted]));
+
+        // Si el item ya trae characters explícitos o los deducimos de tags conocidos
+        const explicitChars = Array.isArray(item.characters) ? item.characters : [];
+        const inferredChars = combinedTags.filter(t => KNOWN_CHARACTERS.has(t));
+        const finalCharacters = Array.from(new Set([...explicitChars, ...inferredChars]));
 
         let dreamType = item.dreamType || 'normal';
         const lowerTags = combinedTags.map(t => t.toLowerCase());
@@ -211,6 +224,7 @@ export const dbService = {
           timestamp: ts,
           date: dateObj.toISOString(),
           tags: combinedTags,
+          characters: finalCharacters,
           lucidity: Number(item.lucidity) || (dreamType === 'lucid' ? 4 : 1),
           clarity: Number(item.clarity) || 3,
           mood: item.mood || 'neutral',
@@ -249,7 +263,7 @@ export const dbService = {
   async exportOriginalSomnioJSON() {
     const dreams = await this.getAllDreams();
     const mapped = dreams.map(d => ({
-      tags: d.tags || [],
+      tags: Array.from(new Set([...(d.tags || []), ...(d.characters || [])])),
       text: d.text || '',
       timestamp: d.timestamp
     }));
@@ -274,6 +288,9 @@ export const dbService = {
       md += `- **Fecha:** ${dateStr}\n`;
       md += `- **Fase Lunar:** ${d.moonPhase?.icon || '🌙'} ${d.moonPhase?.name || 'N/A'}\n`;
       md += `- **Tipo:** ${d.dreamType} | **Lucidez:** ${d.lucidity}/5 | **Claridad:** ${d.clarity}/5\n`;
+      if (d.characters?.length > 0) {
+        md += `- **Personajes:** ${d.characters.map(c => `\`@${c}\``).join(' ')}\n`;
+      }
       if (d.tags?.length > 0) {
         md += `- **Etiquetas:** ${d.tags.map(t => `\`#${t}\``).join(' ')}\n`;
       }

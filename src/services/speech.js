@@ -1,9 +1,9 @@
-// Servicio de reconocimiento de voz Web Speech API para dictado de sueños
+// Servicio de reconocimiento de voz Web Speech API sin duplicaciones
 export class DreamSpeechRecognition {
-  constructor(onResult, onStateChange) {
+  constructor(onTranscriptUpdate, onStateChange) {
     this.recognition = null;
     this.isListening = false;
-    this.onResult = onResult;
+    this.onTranscriptUpdate = onTranscriptUpdate;
     this.onStateChange = onStateChange;
     this.init();
   }
@@ -26,19 +26,20 @@ export class DreamSpeechRecognition {
     };
 
     this.recognition.onresult = (event) => {
-      let interimTranscript = '';
-      let finalTranscript = '';
+      let accumulatedFinal = '';
+      let currentInterim = '';
 
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          finalTranscript += event.results[i][0].transcript;
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          accumulatedFinal += result[0].transcript + ' ';
         } else {
-          interimTranscript += event.results[i][0].transcript;
+          currentInterim += result[0].transcript;
         }
       }
 
-      if (this.onResult) {
-        this.onResult(finalTranscript, interimTranscript);
+      if (this.onTranscriptUpdate) {
+        this.onTranscriptUpdate(accumulatedFinal.trim(), currentInterim.trim());
       }
     };
 
@@ -59,7 +60,7 @@ export class DreamSpeechRecognition {
     try {
       this.recognition.start();
     } catch (err) {
-      console.warn('Reconocimiento ya activo o error:', err);
+      console.warn('Reconocimiento ya activo:', err);
     }
   }
 

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { BarChart3, TrendingUp, Sparkles, Star, Users, Brain, Moon, Flame, Heart, AlertTriangle } from 'lucide-react';
+import { BarChart3, TrendingUp, Sparkles, Star, Users, Brain, Moon, Flame, Heart, AlertTriangle, Tag, User } from 'lucide-react';
 
 export function AnalyticsView({ dreams, onSelectTag }) {
   const stats = useMemo(() => {
@@ -14,17 +14,16 @@ export function AnalyticsView({ dreams, onSelectTag }) {
     let claritySum = 0;
 
     const tagCounts = {};
+    const characterCounts = {};
     const yearCounts = {};
-    const weekdayCounts = [0, 0, 0, 0, 0, 0, 0]; // Dom to Sab
+    const weekdayCounts = [0, 0, 0, 0, 0, 0, 0];
     const moonPhaseCounts = {};
     const moodCounts = {};
 
     dreams.forEach((dream) => {
-      // Palabras
       const words = dream.text ? dream.text.trim().split(/\s+/).length : 0;
       totalWords += words;
 
-      // Lucidez y tipos
       const luc = Number(dream.lucidity) || 1;
       const clar = Number(dream.clarity) || 3;
       luciditySum += luc;
@@ -34,6 +33,14 @@ export function AnalyticsView({ dreams, onSelectTag }) {
       if (dream.dreamType === 'nightmare') nightmareCount++;
       if (dream.dreamType === 'astral') astralCount++;
       if (dream.favorite) favoritesCount++;
+
+      // Personajes
+      (dream.characters || []).forEach((c) => {
+        const clean = c.trim();
+        if (clean) {
+          characterCounts[clean] = (characterCounts[clean] || 0) + 1;
+        }
+      });
 
       // Tags
       (dream.tags || []).forEach((t) => {
@@ -48,7 +55,7 @@ export function AnalyticsView({ dreams, onSelectTag }) {
       const year = d.getFullYear();
       yearCounts[year] = (yearCounts[year] || 0) + 1;
 
-      const dayIdx = d.getDay(); // 0 is Sunday
+      const dayIdx = d.getDay();
       weekdayCounts[dayIdx]++;
 
       // Luna
@@ -65,12 +72,14 @@ export function AnalyticsView({ dreams, onSelectTag }) {
     const avgClarity = (claritySum / dreams.length).toFixed(1);
     const lucidPercent = Math.round((lucidCount / dreams.length) * 100);
 
-    // Ordenar tags por frecuencia
+    const sortedCharacters = Object.entries(characterCounts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+
     const sortedTags = Object.entries(tagCounts)
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count);
 
-    // Ordenar años
     const sortedYears = Object.entries(yearCounts)
       .map(([year, count]) => ({ year: Number(year), count }))
       .sort((a, b) => a.year - b.year);
@@ -88,6 +97,7 @@ export function AnalyticsView({ dreams, onSelectTag }) {
       avgLucidity,
       avgClarity,
       lucidPercent,
+      sortedCharacters,
       sortedTags,
       sortedYears,
       maxYearCount,
@@ -114,14 +124,14 @@ export function AnalyticsView({ dreams, onSelectTag }) {
     <div className="space-y-6">
       
       {/* Header Banner */}
-      <div className="glass-card rounded-3xl p-6 relative overflow-hidden">
+      <div className="glass-card rounded-3xl p-5 sm:p-6 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
         <div className="flex items-center gap-3 mb-2">
-          <div className="p-3 rounded-2xl bg-gradient-to-tr from-violet-600 to-indigo-600 text-white shadow-lg shadow-violet-900/40">
+          <div className="p-3 rounded-2xl bg-gradient-to-tr from-violet-600 to-indigo-600 text-white shadow-lg shadow-violet-900/40 shrink-0 aspect-square">
             <Brain className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-2xl font-bold text-slate-100">Patrones y Arquetipos Oníricos</h2>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-100">Patrones y Arquetipos Oníricos</h2>
             <p className="text-xs text-slate-400">
               Análisis profundo de {stats.totalDreams} sueños registrados
             </p>
@@ -130,13 +140,12 @@ export function AnalyticsView({ dreams, onSelectTag }) {
       </div>
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Total Sueños */}
         <div className="glass-panel rounded-2xl p-4 border border-violet-900/30">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
+          <div className="flex items-center justify-between text-slate-400 text-xs mb-1.5">
             <span>Total Sueños</span>
-            <Moon className="w-4 h-4 text-violet-400" />
+            <Moon className="w-4 h-4 text-violet-400 shrink-0" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-slate-100">{stats.totalDreams}</p>
           <p className="text-[11px] text-slate-400 mt-1">~{stats.avgWords} palabras promedio</p>
@@ -144,48 +153,85 @@ export function AnalyticsView({ dreams, onSelectTag }) {
 
         {/* Lucidez */}
         <div className="glass-panel rounded-2xl p-4 border border-cyan-900/30 bg-cyan-950/20">
-          <div className="flex items-center justify-between text-cyan-300 text-xs mb-2">
+          <div className="flex items-center justify-between text-cyan-300 text-xs mb-1.5">
             <span>Tasa de Lucidez</span>
-            <Sparkles className="w-4 h-4 text-cyan-400" />
+            <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-cyan-200">{stats.lucidPercent}%</p>
-          <p className="text-[11px] text-cyan-400/80 mt-1">{stats.lucidCount} sueños conscientes</p>
+          <p className="text-[11px] text-cyan-400/80 mt-1">{stats.lucidCount} sueños lúcidos</p>
         </div>
 
         {/* Palabras totales */}
         <div className="glass-panel rounded-2xl p-4 border border-indigo-900/30">
-          <div className="flex items-center justify-between text-indigo-300 text-xs mb-2">
+          <div className="flex items-center justify-between text-indigo-300 text-xs mb-1.5">
             <span>Volumen Escrito</span>
-            <TrendingUp className="w-4 h-4 text-indigo-400" />
+            <TrendingUp className="w-4 h-4 text-indigo-400 shrink-0" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-indigo-200">{stats.totalWords.toLocaleString()}</p>
           <p className="text-[11px] text-slate-400 mt-1">palabras en el diario</p>
         </div>
 
-        {/* Pesadillas & Alertas */}
+        {/* Pesadillas */}
         <div className="glass-panel rounded-2xl p-4 border border-rose-900/30 bg-rose-950/20">
-          <div className="flex items-center justify-between text-rose-300 text-xs mb-2">
+          <div className="flex items-center justify-between text-rose-300 text-xs mb-1.5">
             <span>Pesadillas / Intensos</span>
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
           </div>
           <p className="text-2xl sm:text-3xl font-extrabold text-rose-200">{stats.nightmareCount}</p>
           <p className="text-[11px] text-rose-400/80 mt-1">{stats.astralCount} viajes astrales</p>
         </div>
       </div>
 
-      {/* Cloud of Recurring Characters, Tags & Themes */}
-      <div className="glass-panel rounded-3xl p-6">
+      {/* Cloud of Recurring Characters */}
+      {stats.sortedCharacters.length > 0 && (
+        <div className="glass-panel rounded-3xl p-5 sm:p-6 border border-indigo-900/40">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Users className="w-5 h-5 text-indigo-400 shrink-0" />
+              <h3 className="font-bold text-slate-100 text-base">Personas y Personajes Recurrentes</h3>
+            </div>
+            <span className="text-xs text-slate-400">Click para filtrar</span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {stats.sortedCharacters.map((char, idx) => {
+              const isTop = idx < 4;
+              return (
+                <button
+                  key={char.name}
+                  onClick={() => onSelectTag(char.name)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl transition-all ${
+                    isTop
+                      ? 'px-3.5 py-1.5 bg-gradient-to-r from-indigo-600/40 to-violet-600/40 border border-indigo-500/60 text-indigo-100 font-bold text-sm shadow-md shadow-indigo-900/30 hover:scale-105'
+                      : 'px-3 py-1 bg-night-850 hover:bg-indigo-900/40 border border-indigo-800/40 text-slate-200 font-medium text-xs'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <span>{char.name}</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    isTop ? 'bg-indigo-500 text-white font-bold' : 'bg-slate-800 text-slate-300'
+                  }`}>
+                    {char.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Cloud of Recurring Tags & Themes */}
+      <div className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-violet-400" />
-            <h3 className="font-bold text-slate-100 text-base">Personajes y Temas Recurrentes</h3>
+            <Tag className="w-5 h-5 text-violet-400 shrink-0" />
+            <h3 className="font-bold text-slate-100 text-base">Temas y Lugares Recurrentes</h3>
           </div>
           <span className="text-xs text-slate-400">Click para filtrar</span>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           {stats.sortedTags.map((tag, idx) => {
-            // Estilos proporcionales según frecuencia
             const isTop = idx < 5;
             const isMid = idx >= 5 && idx < 15;
             return (
@@ -194,7 +240,7 @@ export function AnalyticsView({ dreams, onSelectTag }) {
                 onClick={() => onSelectTag(tag.name)}
                 className={`inline-flex items-center gap-1.5 rounded-xl transition-all ${
                   isTop
-                    ? 'px-3.5 py-1.5 bg-gradient-to-r from-violet-600/40 to-indigo-600/40 border border-violet-500/60 text-violet-200 font-bold text-sm shadow-md shadow-violet-900/30 hover:scale-105'
+                    ? 'px-3.5 py-1.5 bg-gradient-to-r from-violet-600/40 to-sky-600/40 border border-violet-500/60 text-violet-200 font-bold text-sm shadow-md shadow-violet-900/30 hover:scale-105'
                     : isMid
                     ? 'px-3 py-1 bg-night-850 hover:bg-violet-900/40 border border-violet-800/40 text-slate-200 font-medium text-xs'
                     : 'px-2.5 py-0.5 bg-night-900 hover:bg-night-800 border border-slate-800 text-slate-400 text-xs'
@@ -213,9 +259,9 @@ export function AnalyticsView({ dreams, onSelectTag }) {
       </div>
 
       {/* Dreams Timeline by Year */}
-      <div className="glass-panel rounded-3xl p-6">
+      <div className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="flex items-center gap-2 mb-4">
-          <TrendingUp className="w-5 h-5 text-indigo-400" />
+          <TrendingUp className="w-5 h-5 text-indigo-400 shrink-0" />
           <h3 className="font-bold text-slate-100 text-base">Evolución Histórica por Año (2017 - 2026)</h3>
         </div>
 
@@ -224,7 +270,7 @@ export function AnalyticsView({ dreams, onSelectTag }) {
             const percent = Math.round((item.count / stats.maxYearCount) * 100);
             return (
               <div key={item.year} className="flex items-center gap-3 text-xs">
-                <span className="w-12 font-mono font-bold text-slate-300">{item.year}</span>
+                <span className="w-12 font-mono font-bold text-slate-300 shrink-0">{item.year}</span>
                 <div className="flex-1 h-6 bg-night-900 rounded-lg overflow-hidden border border-slate-800 p-0.5">
                   <div
                     className="h-full bg-gradient-to-r from-violet-600 to-sky-500 rounded-md transition-all duration-500 flex items-center justify-end pr-2 text-[10px] font-bold text-white shadow-sm"
@@ -241,11 +287,10 @@ export function AnalyticsView({ dreams, onSelectTag }) {
 
       {/* Weekday frequency & Moon correlation */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        
         {/* Dreams by Day of the Week */}
-        <div className="glass-panel rounded-3xl p-6">
+        <div className="glass-panel rounded-3xl p-5 sm:p-6">
           <h3 className="font-bold text-slate-100 text-sm mb-4 flex items-center gap-2">
-            <CalendarIconCustom className="w-4 h-4 text-violet-400" />
+            <CalendarIconCustom className="w-4 h-4 text-violet-400 shrink-0" />
             Recuerdo por Día de la Semana
           </h3>
           <div className="grid grid-cols-7 gap-2 items-end h-36 pt-4">
@@ -268,9 +313,9 @@ export function AnalyticsView({ dreams, onSelectTag }) {
         </div>
 
         {/* Moon Phase Correlation */}
-        <div className="glass-panel rounded-3xl p-6">
+        <div className="glass-panel rounded-3xl p-5 sm:p-6">
           <h3 className="font-bold text-slate-100 text-sm mb-4 flex items-center gap-2">
-            <Moon className="w-4 h-4 text-sky-400" />
+            <Moon className="w-4 h-4 text-sky-400 shrink-0" />
             Fases Lunares y Sueños
           </h3>
           <div className="space-y-2.5 text-xs">
@@ -284,7 +329,6 @@ export function AnalyticsView({ dreams, onSelectTag }) {
             ))}
           </div>
         </div>
-
       </div>
 
     </div>

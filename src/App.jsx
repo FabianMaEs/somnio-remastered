@@ -74,6 +74,15 @@ export default function App() {
     return Array.from(set).sort();
   }, [dreams]);
 
+  // Lista de todos los personajes únicos
+  const availableCharacters = useMemo(() => {
+    const set = new Set();
+    dreams.forEach(d => {
+      (d.characters || []).forEach(c => set.add(c));
+    });
+    return Array.from(set).sort();
+  }, [dreams]);
+
   // Lista de todos los años disponibles
   const availableYears = useMemo(() => {
     const set = new Set();
@@ -94,7 +103,8 @@ export default function App() {
       result = result.filter(d => 
         (d.title && d.title.toLowerCase().includes(q)) ||
         (d.text && d.text.toLowerCase().includes(q)) ||
-        (d.tags && d.tags.some(t => t.toLowerCase().includes(q)))
+        (d.tags && d.tags.some(t => t.toLowerCase().includes(q))) ||
+        (d.characters && d.characters.some(c => c.toLowerCase().includes(q)))
       );
     }
 
@@ -109,9 +119,12 @@ export default function App() {
       result = result.filter(d => d.dreamType === 'nightmare');
     }
 
-    // Filtro por etiqueta seleccionada
+    // Filtro por etiqueta o personaje seleccionado
     if (selectedTag) {
-      result = result.filter(d => d.tags && d.tags.includes(selectedTag));
+      result = result.filter(d => 
+        (d.tags && d.tags.includes(selectedTag)) ||
+        (d.characters && d.characters.includes(selectedTag))
+      );
     }
 
     // Filtro por año
@@ -371,6 +384,7 @@ export default function App() {
         initialDream={editingDream}
         initialDate={initialDateForEditor}
         availableTags={availableTags}
+        availableCharacters={availableCharacters}
       />
 
       <AmbientSoundModal

@@ -262,20 +262,36 @@ export function DreamCard({
           </span>
         </div>
 
-        {/* Tags & Hashtags */}
-        {dream.tags && dream.tags.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {dream.tags.map((tag, idx) => (
+        {/* Characters & Tags Container */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {/* Personajes */}
+          {dream.characters && dream.characters.length > 0 && (
+            dream.characters.map((char, idx) => (
               <button
-                key={idx}
+                key={`char-${idx}`}
+                onClick={() => onSelectTag(char)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-950/80 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/60 transition-colors"
+                title={`Personaje: ${char}`}
+              >
+                <span className="text-[10px] text-indigo-400">👤</span>
+                <span>{char}</span>
+              </button>
+            ))
+          )}
+
+          {/* Tags & Hashtags */}
+          {dream.tags && dream.tags.length > 0 && (
+            dream.tags.map((tag, idx) => (
+              <button
+                key={`tag-${idx}`}
                 onClick={() => onSelectTag(tag)}
                 className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-violet-950/60 hover:bg-violet-900/80 text-violet-300 border border-violet-800/40 transition-colors"
               >
                 #{tag}
               </button>
-            ))}
-          </div>
-        )}
+            ))
+          )}
+        </div>
       </div>
     </article>
   );

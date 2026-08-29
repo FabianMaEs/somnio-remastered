@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Mic, MicOff, Sparkles, Star, Tag, Calendar, Clock, Smile, AlertTriangle, Check, Compass, Ghost } from 'lucide-react';
+import { X, Mic, MicOff, Sparkles, Star, Tag, Calendar, Clock, Smile, AlertTriangle, Check, User, Users, Compass, Ghost } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { DreamSpeechRecognition } from '../services/speech';
 import { extractHashtags, autoGenerateTitle } from '../services/db';
@@ -41,12 +41,15 @@ export function DreamEditorModal({
   onSave,
   initialDream = null,
   initialDate = null,
-  availableTags = []
+  availableTags = [],
+  availableCharacters = []
 }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState('');
+  const [characters, setCharacters] = useState([]);
+  const [characterInput, setCharacterInput] = useState('');
   const [lucidity, setLucidity] = useState(1);
   const [clarity, setClarity] = useState(3);
   const [mood, setMood] = useState('neutral');
@@ -57,6 +60,8 @@ export function DreamEditorModal({
   const [recordingError, setRecordingError] = useState('');
 
   const speechRef = useRef(null);
+  const baseTextRef = useRef('');
+  const finalSpokenRef = useRef('');
 
   // Inicializar valores al abrir
   useEffect(() => {
@@ -65,6 +70,7 @@ export function DreamEditorModal({
         setTitle(initialDream.title || '');
         setText(initialDream.text || '');
         setTags(initialDream.tags || []);
+        setCharacters(initialDream.characters || []);
         setLucidity(initialDream.lucidity || 1);
         setClarity(initialDream.clarity || 3);
         setMood(initialDream.mood || 'neutral');
@@ -74,11 +80,11 @@ export function DreamEditorModal({
         setDateStr(d.toISOString().split('T')[0]);
         setTimeStr(d.toTimeString().substring(0, 5));
       } else {
-        // Nuevo sueño
         const now = new Date();
         setTitle('');
         setText('');
         setTags([]);
+        setCharacters([]);
         setLucidity(1);
         setClarity(3);
         setMood('neutral');
@@ -87,15 +93,23 @@ export function DreamEditorModal({
         setTimeStr(now.toTimeString().substring(0, 5));
       }
 
-      // Preparar Speech Recognition
+      // Preparar Speech Recognition sin duplicación
       speechRef.current = new DreamSpeechRecognition(
-        (finalTranscript, interimTranscript) => {
-          if (finalTranscript) {
-            setText(prev => (prev ? prev + ' ' + finalTranscript : finalTranscript));
-          }
+        (accumulatedFinal, currentInterim) => {
+          finalSpokenRef.current = accumulatedFinal;
+          const prefix = baseTextRef.current ? baseTextRef.current.trim() + ' ' : '';
+          const interimDisplay = currentInterim ? ` [${currentInterim}]` : '';
+          setText(`${prefix}${accumulatedFinal}${interimDisplay}`);
         },
         (listening, error) => {
           setIsRecording(listening);
+          if (!listening) {
+            // Limpiar texto de vista previa interim
+            const prefix = baseTextRef.current ? baseTextRef.current.trim() + ' ' : '';
+            if (finalSpokenRef.current) {
+              setText(`${prefix}${finalSpokenRef.current}`.trim());
+            }
+          }
           if (error) {
             setRecordingError('Micrófono no disponible o permiso denegado');
             setTimeout(() => setRecordingError(''), 4000);
@@ -107,19 +121,48 @@ export function DreamEditorModal({
         speechRef.current.stop();
       }
     }
-  }, [isOpen, initialDream]);
+  }, [isOpen, initialDream, initialDate]);
 
   if (!isOpen) return null;
 
   const toggleRecording = () => {
+    if (!isRecording) {
+      baseTextRef.current = text.replace(/\s*\[.*?\]\s*$/, '').trim();
+      finalSpokenRef.current = '';
+    }
     if (speechRef.current) {
       speechRef.current.toggle();
     }
   };
 
+  // Manejo de Personajes
+  const handleAddCharacter = (charToAdd) => {
+    const clean = charToAdd.trim().replace(/^[@#]/, '');
+    if (clean) {
+      // Normalizar primera letra mayúscula para consistencia
+      const formatted = clean.charAt(0).toUpperCase() + clean.slice(1);
+      if (!characters.some(c => c.toLowerCase() === formatted.toLowerCase())) {
+        setCharacters([...characters, formatted]);
+      }
+    }
+    setCharacterInput('');
+  };
+
+  const handleRemoveCharacter = (charToRemove) => {
+    setCharacters(characters.filter(c => c !== charToRemove));
+  };
+
+  const handleKeyDownCharacter = (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      handleAddCharacter(characterInput);
+    }
+  };
+
+  // Manejo de Etiquetas
   const handleAddTag = (tagToAdd) => {
     const clean = tagToAdd.trim().replace(/^#/, '');
-    if (clean && !tags.includes(clean)) {
+    if (clean && !tags.some(t => t.toLowerCase() === clean.toLowerCase())) {
       setTags([...tags, clean]);
     }
     setTagInput('');
@@ -143,18 +186,24 @@ export function DreamEditorModal({
     e.preventDefault();
     if (!text.trim() && !title.trim()) return;
 
+    if (isRecording && speechRef.current) {
+      speechRef.current.stop();
+    }
+
     const [y, m, d] = dateStr.split('-').map(Number);
     const [hh, mm] = (timeStr || '08:00').split(':').map(Number);
     const dreamDate = new Date(y, m - 1, d, hh, mm);
     const timestamp = Math.floor(dreamDate.getTime() / 1000);
 
-    const finalTitle = title.trim() || autoGenerateTitle(text);
+    const cleanFinalText = text.replace(/\s*\[.*?\]\s*$/, '').trim();
+    const finalTitle = title.trim() || autoGenerateTitle(cleanFinalText);
 
     const dreamData = {
       id: initialDream?.id,
       title: finalTitle,
-      text: text.trim(),
+      text: cleanFinalText,
       tags: Array.from(new Set([...tags, ...detectedHashtags])),
+      characters: Array.from(new Set(characters)),
       lucidity: Number(lucidity),
       clarity: Number(clarity),
       mood,
@@ -172,9 +221,7 @@ export function DreamEditorModal({
           spread: 70,
           origin: { y: 0.6 }
         });
-      } catch (err) {
-        // Confetti opcional
-      }
+      } catch (err) {}
     }
 
     onSave(dreamData);
@@ -182,20 +229,20 @@ export function DreamEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
       <div className="glass-modal rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-violet-900/40 bg-night-900/60">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-violet-900/40 bg-night-900/60">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300">
+            <div className="w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 shrink-0 aspect-square">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-semibold text-lg text-slate-100">
+              <h2 className="font-semibold text-base sm:text-lg text-slate-100">
                 {initialDream ? 'Editar Sueño' : 'Registrar Sueño'}
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] text-slate-400">
                 {calculatedMoon ? `${calculatedMoon.icon} ${calculatedMoon.name}` : 'Captura cada detalle antes de que se desvanezca'}
               </p>
             </div>
@@ -203,32 +250,32 @@ export function DreamEditorModal({
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
           
           {/* Title Input */}
           <div>
             <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Título del Sueño <span className="text-slate-500 font-normal">(Opcional, se autogenera si se deja vacío)</span>
+              Título del Sueño <span className="text-slate-500 font-normal">(Opcional)</span>
             </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ej: Volando sobre la secundaria, Encuentro en el tejado..."
-              className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl px-4 py-2.5 text-slate-100 text-sm placeholder:text-slate-500 outline-none transition-colors"
+              className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl px-3.5 py-2.5 text-slate-100 text-xs sm:text-sm placeholder:text-slate-500 outline-none transition-colors"
             />
           </div>
 
           {/* Dream Description & Dictation Area */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 gap-2">
               <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                 Relato del Sueño <span className="text-violet-400">*</span>
               </label>
@@ -237,14 +284,14 @@ export function DreamEditorModal({
               <button
                 type="button"
                 onClick={toggleRecording}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all ${
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 ${
                   isRecording
                     ? 'bg-rose-600 text-white animate-pulse shadow-lg shadow-rose-600/50 glow-recording'
                     : 'bg-violet-950/80 hover:bg-violet-900 text-violet-300 border border-violet-700/50'
                 }`}
               >
                 {isRecording ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-violet-400" />}
-                <span>{isRecording ? 'Escuchando... (Click para parar)' : 'Dictar por voz'}</span>
+                <span>{isRecording ? 'Escuchando...' : 'Dictar por voz'}</span>
               </button>
             </div>
 
@@ -256,9 +303,9 @@ export function DreamEditorModal({
               <textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                rows={7}
-                placeholder="Escribe todo lo que recuerdes: personajes, lugares, emociones, colores, sensaciones... Puedes escribir hashtags como #Lúcido #Volar #Daniela directamente en el texto."
-                className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-2xl p-4 text-slate-100 text-sm placeholder:text-slate-500 leading-relaxed outline-none transition-colors resize-y"
+                rows={6}
+                placeholder="Escribe todo lo que recuerdes: personajes, lugares, emociones, colores... Escribe #hashtags directamente en el texto."
+                className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-2xl p-3.5 sm:p-4 text-slate-100 text-xs sm:text-sm placeholder:text-slate-500 leading-relaxed outline-none transition-colors resize-y"
                 required
               />
             </div>
@@ -266,9 +313,9 @@ export function DreamEditorModal({
             {/* Detected Hashtags from text */}
             {detectedHashtags.length > 0 && (
               <div className="flex items-center gap-1.5 mt-2 flex-wrap text-xs">
-                <span className="text-slate-400">Hashtags detectados:</span>
+                <span className="text-slate-400 text-[11px]">Hashtags en el texto:</span>
                 {detectedHashtags.map((ht, i) => (
-                  <span key={i} className="px-2 py-0.5 rounded-md bg-indigo-950/80 text-indigo-300 border border-indigo-700/40">
+                  <span key={i} className="px-2 py-0.5 rounded-md bg-indigo-950/80 text-indigo-300 border border-indigo-700/40 text-[11px]">
                     #{ht}
                   </span>
                 ))}
@@ -276,9 +323,134 @@ export function DreamEditorModal({
             )}
           </div>
 
+          {/* Personajes / Personas (Dataset Datalist Autocomplete) */}
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-night-900/50 border border-indigo-900/40">
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-indigo-400" />
+                Personas o Personajes Presentes
+              </label>
+              <span className="text-[11px] text-slate-400">Autocompletado con historial</span>
+            </div>
+
+            <div className="flex items-center gap-2 mb-2.5">
+              <div className="relative flex-1">
+                <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  list="characters-dataset"
+                  type="text"
+                  value={characterInput}
+                  onChange={(e) => setCharacterInput(e.target.value)}
+                  onKeyDown={handleKeyDownCharacter}
+                  placeholder="Escribe el nombre de la persona (ej. Daniela, Vanessa, Chuy)..."
+                  className="w-full bg-night-950/80 border border-indigo-900/50 focus:border-indigo-500 rounded-xl pl-8 pr-3 py-2 text-slate-100 text-xs placeholder:text-slate-500 outline-none"
+                />
+                {/* HTML5 Dataset para sugerencias automáticas */}
+                <datalist id="characters-dataset">
+                  {availableCharacters.map((char) => (
+                    <option key={char} value={char} />
+                  ))}
+                </datalist>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleAddCharacter(characterInput)}
+                className="px-3 py-2 rounded-xl bg-indigo-800/60 hover:bg-indigo-700/70 text-indigo-200 border border-indigo-600/40 text-xs font-semibold shrink-0"
+              >
+                Añadir
+              </button>
+            </div>
+
+            {/* Selected Characters Pills */}
+            {characters.length > 0 ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {characters.map((char, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-950/80 text-indigo-200 border border-indigo-600/50 text-xs font-medium"
+                  >
+                    <User className="w-3 h-3 text-indigo-400" />
+                    <span>{char}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCharacter(char)}
+                      className="hover:text-rose-400 ml-1"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                Agrega a las personas que aparecieron en tu sueño para rastrear patrones en analíticas.
+              </p>
+            )}
+          </div>
+
+          {/* Etiquetas / Temas (Dataset Datalist Autocomplete) */}
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-night-900/50 border border-violet-900/40">
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-violet-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-violet-400" />
+                Etiquetas y Temas
+              </label>
+              <span className="text-[11px] text-slate-400">Categorización libre</span>
+            </div>
+
+            <div className="flex items-center gap-2 mb-2.5">
+              <div className="relative flex-1">
+                <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  list="tags-dataset"
+                  type="text"
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={handleKeyDownTag}
+                  placeholder="Escribe etiqueta (ej. Escuela, Volar, Examen, Casa)..."
+                  className="w-full bg-night-950/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-8 pr-3 py-2 text-slate-100 text-xs placeholder:text-slate-500 outline-none"
+                />
+                <datalist id="tags-dataset">
+                  {availableTags.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleAddTag(tagInput)}
+                className="px-3 py-2 rounded-xl bg-violet-800/60 hover:bg-violet-700/70 text-violet-200 border border-violet-600/40 text-xs font-semibold shrink-0"
+              >
+                Añadir
+              </button>
+            </div>
+
+            {/* Selected Tags Pills */}
+            {tags.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {tags.map((t, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-950/80 text-violet-200 border border-violet-700/50 text-xs font-medium"
+                  >
+                    #{t}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(t)}
+                      className="hover:text-rose-400 ml-1"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Dream Category / Type & Mood Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Dream Type */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
@@ -300,7 +472,7 @@ export function DreamEditorModal({
                     }`}
                   >
                     <span>{dt.icon}</span>
-                    <span>{dt.label}</span>
+                    <span className="truncate">{dt.label}</span>
                   </button>
                 ))}
               </div>
@@ -324,7 +496,7 @@ export function DreamEditorModal({
                     }`}
                   >
                     <span className="text-base">{m.emoji}</span>
-                    <span>{m.label}</span>
+                    <span className="truncate">{m.label}</span>
                   </button>
                 ))}
               </div>
@@ -332,20 +504,19 @@ export function DreamEditorModal({
           </div>
 
           {/* Lucidity & Clarity Controls */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-night-900/50 border border-violet-900/40">
-            
-            {/* Lucidity level selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-night-900/50 border border-violet-900/40">
+            {/* Lucidity */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
                   <Star className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400" />
-                  Nivel de Lucidez ({lucidity}/5)
+                  Lucidez ({lucidity}/5)
                 </span>
-                <span className="text-xs text-cyan-300 font-medium">
+                <span className="text-xs text-cyan-300 font-medium truncate">
                   {LUCIDITY_LEVELS[lucidity - 1]?.title}
                 </span>
               </div>
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-1.5 mb-2">
                 {[1, 2, 3, 4, 5].map((lvl) => (
                   <button
                     key={lvl}
@@ -353,7 +524,7 @@ export function DreamEditorModal({
                     onClick={() => setLucidity(lvl)}
                     className={`flex-1 py-1.5 rounded-lg border text-xs font-bold transition-all ${
                       lvl <= lucidity
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/60 shadow-sm shadow-cyan-500/20'
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/60'
                         : 'bg-night-800/80 text-slate-500 border-slate-800'
                     }`}
                   >
@@ -366,17 +537,17 @@ export function DreamEditorModal({
               </p>
             </div>
 
-            {/* Clarity / Vividness selector */}
+            {/* Clarity */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                  Claridad / Viveza ({clarity}/5)
+                  Claridad ({clarity}/5)
                 </span>
                 <span className="text-xs text-violet-300 font-medium">
                   {clarity === 1 ? 'Borroso' : clarity === 2 ? 'Fragmentado' : clarity === 3 ? 'Normal' : clarity === 4 ? 'Nítido' : 'Hiperrealista'}
                 </span>
               </div>
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-1.5 mb-2">
                 {[1, 2, 3, 4, 5].map((c) => (
                   <button
                     key={c}
@@ -393,104 +564,39 @@ export function DreamEditorModal({
                 ))}
               </div>
               <p className="text-[11px] text-slate-400">
-                ¿Qué tan vívidos eran los colores, texturas y sonidos?
+                Viveza de imágenes y colores.
               </p>
             </div>
           </div>
 
-          {/* Tags & Categories */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Etiquetas y Personajes
-            </label>
-            <div className="flex items-center gap-2 mb-2.5">
-              <div className="relative flex-1">
-                <Tag className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onKeyDown={handleKeyDownTag}
-                  placeholder="Escribe etiqueta (ej. Vanessa, Escuela, Volar) y pulsa Enter"
-                  className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-9 pr-4 py-2 text-slate-100 text-xs placeholder:text-slate-500 outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => handleAddTag(tagInput)}
-                className="px-4 py-2 rounded-xl bg-violet-800/50 hover:bg-violet-700/60 text-violet-200 border border-violet-600/40 text-xs font-semibold"
-              >
-                Añadir
-              </button>
-            </div>
-
-            {/* Current Selected Tags */}
-            {tags.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
-                {tags.map((t, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-900/50 text-violet-200 border border-violet-700/50 text-xs font-medium"
-                  >
-                    #{t}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(t)}
-                      className="hover:text-rose-400 ml-1"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Popular existing tags quick picker */}
-            {availableTags.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                <span className="text-slate-500 text-[11px]">Sugerencias:</span>
-                {availableTags.slice(0, 10).map((sug, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => handleAddTag(sug)}
-                    className="px-2 py-0.5 rounded bg-night-850 hover:bg-night-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[11px]"
-                  >
-                    +{sug}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {/* Date & Time Picker */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                 Fecha del Sueño
               </label>
               <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="date"
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
-                  className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-10 pr-4 py-2 text-slate-100 text-xs outline-none"
+                  className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-9 pr-3 py-2 text-slate-100 text-xs outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
                 Hora de Despertar
               </label>
               <div className="relative">
-                <Clock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="time"
                   value={timeStr}
                   onChange={(e) => setTimeStr(e.target.value)}
-                  className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-10 pr-4 py-2 text-slate-100 text-xs outline-none"
+                  className="w-full bg-night-900/80 border border-violet-900/50 focus:border-violet-500 rounded-xl pl-9 pr-3 py-2 text-slate-100 text-xs outline-none"
                 />
               </div>
             </div>
@@ -499,11 +605,11 @@ export function DreamEditorModal({
         </form>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-violet-900/40 bg-night-900/70">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 border-t border-violet-900/40 bg-night-900/70">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-slate-400 hover:text-slate-200 text-xs font-medium hover:bg-white/5 transition-colors"
+            className="px-3.5 py-2 rounded-xl text-slate-400 hover:text-slate-200 text-xs font-medium hover:bg-white/5 transition-colors"
           >
             Cancelar
           </button>
@@ -511,7 +617,7 @@ export function DreamEditorModal({
           <button
             type="button"
             onClick={handleSubmit}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-violet-800/40 active:scale-95 transition-all"
+            className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-sky-500 hover:from-violet-500 hover:to-sky-400 text-white text-xs font-bold shadow-lg shadow-violet-800/40 active:scale-95 transition-all"
           >
             <Check className="w-4 h-4" />
             <span>{initialDream ? 'Guardar Cambios' : 'Guardar Sueño'}</span>
