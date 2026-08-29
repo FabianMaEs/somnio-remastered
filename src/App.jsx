@@ -11,6 +11,7 @@ import { RealityCheckModal } from './components/RealityCheckModal';
 import { SettingsModal } from './components/SettingsModal';
 import { OnThisDayModal } from './components/OnThisDayModal';
 import { FloatingAudioWidget } from './components/FloatingAudioWidget';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { dbService } from './services/db';
 import { dreamAudio } from './services/audio';
 import { Moon, Sparkles, Plus, BookOpen, Ghost } from 'lucide-react';
@@ -420,6 +421,9 @@ export default function App() {
         onToggleFavorite={handleToggleFavorite}
         onTogglePin={handleTogglePin}
       />
+
+      {/* Notificación de actualización PWA */}
+      <UpdatePrompt />
 
     </div>
   );
