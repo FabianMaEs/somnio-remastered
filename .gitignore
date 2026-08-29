@@ -1,0 +1,17 @@
+# Dependencias y compilación
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Datos privados de sueños
+somnio_dream_history*.json
+*.backup.json
+
+# Logs y entorno
+.env
+.env.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
