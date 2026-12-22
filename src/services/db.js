@@ -1,8 +1,7 @@
 import seedDreams from '../data/somnio_seed.json';
-import { getMoonPhase } from './moon';
 
 const DB_NAME = 'somnio_remastered_db';
-const DB_VERSION = 2; // Incremented for characters field
+const DB_VERSION = 2; // Mantener compatibilidad con datos existentes
 const STORE_NAME = 'dreams';
 
 export function extractHashtags(text = '') {
@@ -10,7 +9,11 @@ export function extractHashtags(text = '') {
   const regex = /#([a-zA-Z0-9_áéíóúÁÉÍÓÚñÑ]+)/g;
   const matches = text.match(regex);
   if (!matches) return [];
-  return Array.from(new Set(matches.map(m => m.replace('#', ''))));
+  return Array.from(new Set(matches.map((m) => m.replace(/^#+/, '').trim()).filter(Boolean)));
+}
+
+export function cleanTagName(tag = '') {
+  return String(tag).trim().replace(/^#+/, '').trim();
 }
 
 export function autoGenerateTitle(text = '') {
@@ -73,7 +76,11 @@ export const dbService = {
       const request = store.getAll();
 
       request.onsuccess = () => {
-        const list = request.result || [];
+        const list = (request.result || []).map((d) => ({
+          ...d,
+          tags: Array.isArray(d.tags) ? Array.from(new Set(d.tags.map(cleanTagName).filter(Boolean))) : [],
+          characters: Array.isArray(d.characters) ? Array.from(new Set(d.characters.map((c) => String(c).trim()).filter(Boolean))) : []
+        }));
         list.sort((a, b) => b.timestamp - a.timestamp);
         resolve(list);
       };
@@ -102,15 +109,15 @@ export const dbService = {
 
     const extractedTags = extractHashtags(dreamData.text || '');
     const userTags = Array.isArray(dreamData.tags) ? dreamData.tags : [];
-    const allTags = Array.from(new Set([...userTags, ...extractedTags].map(t => t.trim()).filter(Boolean)));
+    const allTags = Array.from(new Set([...userTags, ...extractedTags].map(cleanTagName).filter(Boolean)));
 
     const userCharacters = Array.isArray(dreamData.characters)
-      ? Array.from(new Set(dreamData.characters.map(c => c.trim()).filter(Boolean)))
+      ? Array.from(new Set(dreamData.characters.map((c) => String(c).trim()).filter(Boolean)))
       : [];
 
     let dreamType = dreamData.dreamType || 'normal';
     if (dreamType === 'normal') {
-      const lowerTags = allTags.map(t => t.toLowerCase());
+      const lowerTags = allTags.map((t) => t.toLowerCase());
       if (lowerTags.includes('lúcido') || lowerTags.includes('lucido') || lowerTags.includes('lucidez')) {
         dreamType = 'lucid';
       } else if (lowerTags.includes('pesadilla') || lowerTags.includes('muerte') || lowerTags.includes('terror')) {
@@ -126,17 +133,16 @@ export const dbService = {
       id: dreamData.id || `dream_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       title: dreamData.title?.trim() || autoGenerateTitle(dreamData.text),
       text: dreamData.text || '',
-      timestamp: timestamp,
+      timestamp,
       date: dateObj.toISOString(),
       tags: allTags,
       characters: userCharacters,
       lucidity: Number(dreamData.lucidity) || (dreamType === 'lucid' ? 4 : 1),
       clarity: Number(dreamData.clarity) || 3,
       mood: dreamData.mood || 'neutral',
-      dreamType: dreamType,
+      dreamType,
       favorite: Boolean(dreamData.favorite),
       pinned: Boolean(dreamData.pinned),
-      moonPhase: dreamData.moonPhase || getMoonPhase(dateObj),
       updatedAt: now
     };
 
@@ -198,15 +204,14 @@ export const dbService = {
         const dateObj = new Date(ts * 1000);
         const userTags = Array.isArray(item.tags) ? item.tags : [];
         const extracted = extractHashtags(item.text || '');
-        const combinedTags = Array.from(new Set([...userTags, ...extracted]));
+        const combinedTags = Array.from(new Set([...userTags, ...extracted].map(cleanTagName).filter(Boolean)));
 
-        // Si el item ya trae characters explícitos o los deducimos de tags conocidos
         const explicitChars = Array.isArray(item.characters) ? item.characters : [];
-        const inferredChars = combinedTags.filter(t => KNOWN_CHARACTERS.has(t));
+        const inferredChars = combinedTags.filter((t) => KNOWN_CHARACTERS.has(t));
         const finalCharacters = Array.from(new Set([...explicitChars, ...inferredChars]));
 
         let dreamType = item.dreamType || 'normal';
-        const lowerTags = combinedTags.map(t => t.toLowerCase());
+        const lowerTags = combinedTags.map((t) => t.toLowerCase());
         if (lowerTags.includes('lúcido') || lowerTags.includes('lucido') || lowerTags.includes('lucidez')) {
           dreamType = 'lucid';
         } else if (lowerTags.includes('pesadilla') || lowerTags.includes('muerte')) {
@@ -228,10 +233,9 @@ export const dbService = {
           lucidity: Number(item.lucidity) || (dreamType === 'lucid' ? 4 : 1),
           clarity: Number(item.clarity) || 3,
           mood: item.mood || 'neutral',
-          dreamType: dreamType,
+          dreamType,
           favorite: Boolean(item.favorite),
           pinned: Boolean(item.pinned),
-          moonPhase: item.moonPhase || getMoonPhase(dateObj),
           updatedAt: ts
         };
 
@@ -262,7 +266,7 @@ export const dbService = {
   // Exportadores
   async exportOriginalSomnioJSON() {
     const dreams = await this.getAllDreams();
-    const mapped = dreams.map(d => ({
+    const mapped = dreams.map((d) => ({
       tags: Array.from(new Set([...(d.tags || []), ...(d.characters || [])])),
       text: d.text || '',
       timestamp: d.timestamp
@@ -286,13 +290,12 @@ export const dbService = {
       });
       md += `## ${idx + 1}. ${d.title}\n\n`;
       md += `- **Fecha:** ${dateStr}\n`;
-      md += `- **Fase Lunar:** ${d.moonPhase?.icon || '🌙'} ${d.moonPhase?.name || 'N/A'}\n`;
       md += `- **Tipo:** ${d.dreamType} | **Lucidez:** ${d.lucidity}/5 | **Claridad:** ${d.clarity}/5\n`;
       if (d.characters?.length > 0) {
-        md += `- **Personajes:** ${d.characters.map(c => `\`@${c}\``).join(' ')}\n`;
+        md += `- **Personajes:** ${d.characters.join(', ')}\n`;
       }
       if (d.tags?.length > 0) {
-        md += `- **Etiquetas:** ${d.tags.map(t => `\`#${t}\``).join(' ')}\n`;
+        md += `- **Etiquetas:** ${d.tags.join(', ')}\n`;
       }
       md += `\n${d.text}\n\n---\n\n`;
     });

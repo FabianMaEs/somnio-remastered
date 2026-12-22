@@ -5,51 +5,51 @@ import { FilterBar } from './components/FilterBar';
 import { DreamCard } from './components/DreamCard';
 import { CalendarView } from './components/CalendarView';
 import { AnalyticsView } from './components/AnalyticsView';
-import { DreamEditorModal } from './components/DreamEditorModal';
-import { AmbientSoundModal } from './components/AmbientSoundModal';
-import { RealityCheckModal } from './components/RealityCheckModal';
-import { SettingsModal } from './components/SettingsModal';
-import { OnThisDayModal } from './components/OnThisDayModal';
-import { FloatingAudioWidget } from './components/FloatingAudioWidget';
+import {
+  DreamEditorPage,
+  loadDreamDraft,
+  clearDreamDraft
+} from './components/DreamEditorPage';
+import { SettingsPage } from './components/SettingsPage';
+import { OnThisDayPage } from './components/OnThisDayPage';
 import { UpdatePrompt } from './components/UpdatePrompt';
-import { dbService } from './services/db';
-import { dreamAudio } from './services/audio';
-import { Moon, Sparkles, Plus, BookOpen, Ghost } from 'lucide-react';
+import { dbService, cleanTagName } from './services/db';
+import { Plus } from 'lucide-react';
+
+const PAGE_SIZE = 20;
 
 export default function App() {
   const [dreams, setDreams] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'calendar' | 'analytics' | 'explore'
-  
-  // Filtros y búsqueda
+  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'calendar' | 'analytics'
+  const [activePage, setActivePage] = useState('main'); // 'main' | 'editor' | 'settings' | 'flashback'
+
+  // Filtros y vista del diario
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'lucid' | 'favorites' | 'pinned' | 'nightmare'
   const [selectedTag, setSelectedTag] = useState(null);
   const [selectedYear, setSelectedYear] = useState(null);
-  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'lucidity' | 'longest'
-  
-  // Modos y Audio
-  const [privacyMode, setPrivacyMode] = useState(false);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [sortBy, setSortBy] = useState('newest');
+  const [compactMode, setCompactMode] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  // Modales
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
+  // Privacidad
+  const [privacyMode, setPrivacyMode] = useState(false);
+
+  // Editor state & draft indicator
   const [editingDream, setEditingDream] = useState(null);
   const [initialDateForEditor, setInitialDateForEditor] = useState(null);
-  const [isAmbientOpen, setIsAmbientOpen] = useState(false);
-  const [isRealityCheckOpen, setIsRealityCheckOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isFlashbackOpen, setIsFlashbackOpen] = useState(false);
+  const [hasDraft, setHasDraft] = useState(() => Boolean(loadDreamDraft()));
+  const [toastMessage, setToastMessage] = useState('');
+  const [dreamToDelete, setDreamToDelete] = useState(null);
 
-  // Sincronizar estado de audio
-  useEffect(() => {
-    const unsub = dreamAudio.subscribe((state) => {
-      setIsPlayingAudio(state.isPlaying);
-    });
-    return unsub;
+  const showToast = useCallback((msg) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? '' : prev));
+    }, 2600);
   }, []);
 
-  // Cargar datos
   const loadDreams = useCallback(async () => {
     try {
       await dbService.init();
@@ -66,80 +66,79 @@ export default function App() {
     loadDreams();
   }, [loadDreams]);
 
-  // Lista de todas las etiquetas únicas
+  // Resetear paginación al cambiar filtros u orden
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [searchQuery, activeFilter, selectedTag, selectedYear, sortBy]);
+
   const availableTags = useMemo(() => {
     const set = new Set();
-    dreams.forEach(d => {
-      (d.tags || []).forEach(t => set.add(t));
+    dreams.forEach((d) => {
+      (d.tags || []).forEach((t) => {
+        const clean = cleanTagName(t);
+        if (clean) set.add(clean);
+      });
     });
     return Array.from(set).sort();
   }, [dreams]);
 
-  // Lista de todos los personajes únicos
   const availableCharacters = useMemo(() => {
     const set = new Set();
-    dreams.forEach(d => {
-      (d.characters || []).forEach(c => set.add(c));
+    dreams.forEach((d) => {
+      (d.characters || []).forEach((c) => set.add(c));
     });
     return Array.from(set).sort();
   }, [dreams]);
 
-  // Lista de todos los años disponibles
   const availableYears = useMemo(() => {
     const set = new Set();
-    dreams.forEach(d => {
-      const yr = new Date(d.timestamp * 1000).getFullYear();
-      set.add(yr);
+    dreams.forEach((d) => {
+      set.add(new Date(d.timestamp * 1000).getFullYear());
     });
     return Array.from(set).sort((a, b) => b - a);
   }, [dreams]);
 
-  // Filtrado y Ordenación de Sueños
   const filteredDreams = useMemo(() => {
     let result = [...dreams];
 
-    // Búsqueda por texto libre
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      result = result.filter(d => 
-        (d.title && d.title.toLowerCase().includes(q)) ||
-        (d.text && d.text.toLowerCase().includes(q)) ||
-        (d.tags && d.tags.some(t => t.toLowerCase().includes(q))) ||
-        (d.characters && d.characters.some(c => c.toLowerCase().includes(q)))
+      result = result.filter(
+        (d) =>
+          (d.title && d.title.toLowerCase().includes(q)) ||
+          (d.text && d.text.toLowerCase().includes(q)) ||
+          (d.tags && d.tags.some((t) => cleanTagName(t).toLowerCase().includes(q))) ||
+          (d.characters && d.characters.some((c) => c.toLowerCase().includes(q)))
       );
     }
 
-    // Filtro por píldora rápida
     if (activeFilter === 'lucid') {
-      result = result.filter(d => d.dreamType === 'lucid' || (d.lucidity && d.lucidity >= 4));
+      result = result.filter((d) => d.dreamType === 'lucid' || (d.lucidity && d.lucidity >= 4));
     } else if (activeFilter === 'favorites') {
-      result = result.filter(d => d.favorite);
+      result = result.filter((d) => d.favorite);
     } else if (activeFilter === 'pinned') {
-      result = result.filter(d => d.pinned);
+      result = result.filter((d) => d.pinned);
     } else if (activeFilter === 'nightmare') {
-      result = result.filter(d => d.dreamType === 'nightmare');
+      result = result.filter((d) => d.dreamType === 'nightmare');
     }
 
-    // Filtro por etiqueta o personaje seleccionado
     if (selectedTag) {
-      result = result.filter(d => 
-        (d.tags && d.tags.includes(selectedTag)) ||
-        (d.characters && d.characters.includes(selectedTag))
+      const normalized = cleanTagName(selectedTag).toLowerCase();
+      result = result.filter(
+        (d) =>
+          (d.tags && d.tags.some((t) => cleanTagName(t).toLowerCase() === normalized)) ||
+          (d.characters && d.characters.some((c) => c.toLowerCase() === normalized))
       );
     }
 
-    // Filtro por año
     if (selectedYear) {
-      result = result.filter(d => new Date(d.timestamp * 1000).getFullYear() === selectedYear);
+      result = result.filter((d) => new Date(d.timestamp * 1000).getFullYear() === selectedYear);
     }
 
-    // Ordenación
     result.sort((a, b) => {
-      // Pinned siempre arriba si no se ordenó explícitamente por otra cosa
       if (a.pinned !== b.pinned && sortBy === 'newest') {
         return a.pinned ? -1 : 1;
       }
-
       if (sortBy === 'newest') return b.timestamp - a.timestamp;
       if (sortBy === 'oldest') return a.timestamp - b.timestamp;
       if (sortBy === 'lucidity') return (b.lucidity || 1) - (a.lucidity || 1);
@@ -150,72 +149,169 @@ export default function App() {
     return result;
   }, [dreams, searchQuery, activeFilter, selectedTag, selectedYear, sortBy]);
 
-  // Manejadores CRUD
-  const handleOpenNewEditor = (customDate = null) => {
+  const visibleDreams = useMemo(
+    () => filteredDreams.slice(0, visibleCount),
+    [filteredDreams, visibleCount]
+  );
+
+  const remainingCount = Math.max(filteredDreams.length - visibleCount, 0);
+
+  // Handlers
+  const handleOpenNewEditor = useCallback((customDate = null) => {
     setEditingDream(null);
     setInitialDateForEditor(typeof customDate === 'string' ? customDate : null);
-    setIsEditorOpen(true);
-  };
+    setActivePage('editor');
+  }, []);
 
-  const handleEditDream = (dream) => {
+  const handleEditDream = useCallback((dream) => {
     setEditingDream(dream);
     setInitialDateForEditor(null);
-    setIsEditorOpen(true);
-  };
+    setActivePage('editor');
+  }, []);
 
-  const handleSaveDream = async (dreamData) => {
-    await dbService.saveDream(dreamData);
-    await loadDreams();
-  };
+  const handleBackFromEditor = useCallback(
+    ({ savedAsDraft = false } = {}) => {
+      setActivePage('main');
+      setEditingDream(null);
+      setInitialDateForEditor(null);
+      setHasDraft(Boolean(loadDreamDraft()));
+      if (savedAsDraft) {
+        showToast('Borrador guardado');
+      }
+    },
+    [showToast]
+  );
 
-  const handleDeleteDream = async (id) => {
-    if (window.confirm('¿Estás seguro de que deseas eliminar este sueño del diario?')) {
-      await dbService.deleteDream(id);
+  const handleSaveDream = useCallback(
+    async (dreamData) => {
+      await dbService.saveDream(dreamData);
       await loadDreams();
-    }
-  };
+      setHasDraft(Boolean(loadDreamDraft()));
+      showToast(dreamData.id ? 'Cambios guardados' : 'Sueño guardado');
+    },
+    [loadDreams, showToast]
+  );
 
-  const handleToggleFavorite = async (id) => {
-    await dbService.toggleFavorite(id);
-    await loadDreams();
-  };
+  const handleRequestDeleteDream = useCallback((id) => {
+    setDreamToDelete(id);
+  }, []);
 
-  const handleTogglePin = async (id) => {
-    await dbService.togglePin(id);
+  const handleConfirmDeleteDream = useCallback(async () => {
+    if (!dreamToDelete) return;
+    await dbService.deleteDream(dreamToDelete);
+    setDreamToDelete(null);
     await loadDreams();
-  };
+    showToast('Sueño eliminado');
+  }, [dreamToDelete, loadDreams, showToast]);
+
+  const handleToggleFavorite = useCallback(
+    async (id) => {
+      await dbService.toggleFavorite(id);
+      await loadDreams();
+    },
+    [loadDreams]
+  );
+
+  const handleTogglePin = useCallback(
+    async (id) => {
+      await dbService.togglePin(id);
+      await loadDreams();
+    },
+    [loadDreams]
+  );
+
+  const handleSelectTagFromAnyView = useCallback((tag) => {
+    setSelectedTag(cleanTagName(tag));
+    setActiveTab('feed');
+  }, []);
+
+  // Full-screen dedicated pages
+  if (activePage === 'editor') {
+    return (
+      <DreamEditorPage
+        onBack={handleBackFromEditor}
+        onSave={handleSaveDream}
+        initialDream={editingDream}
+        initialDate={initialDateForEditor}
+        availableTags={availableTags}
+        availableCharacters={availableCharacters}
+      />
+    );
+  }
+
+  if (activePage === 'settings') {
+    return (
+      <SettingsPage
+        onBack={() => setActivePage('main')}
+        dreamCount={dreams.length}
+        onDataChanged={loadDreams}
+      />
+    );
+  }
+
+  if (activePage === 'flashback') {
+    return (
+      <OnThisDayPage
+        onBack={() => setActivePage('main')}
+        dreams={dreams}
+        privacyMode={privacyMode}
+        onSelectTag={handleSelectTagFromAnyView}
+        onEdit={handleEditDream}
+        onDelete={handleRequestDeleteDream}
+        onToggleFavorite={handleToggleFavorite}
+        onTogglePin={handleTogglePin}
+      />
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-night-950 flex flex-col selection:bg-violet-600 selection:text-white pb-20 md:pb-8">
-      
-      {/* Top App Header */}
+    <div className="min-h-screen bg-canvas flex flex-col pb-20">
       <Header
-        activeTab={activeTab}
         setActiveTab={setActiveTab}
         onOpenEditor={() => handleOpenNewEditor()}
-        onOpenAmbient={() => setIsAmbientOpen(true)}
-        onOpenRealityCheck={() => setIsRealityCheckOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenFlashback={() => setIsFlashbackOpen(true)}
+        onOpenSettings={() => setActivePage('settings')}
+        onOpenFlashback={() => setActivePage('flashback')}
         privacyMode={privacyMode}
         setPrivacyMode={setPrivacyMode}
-        dreamCount={dreams.length}
-        isPlayingAudio={isPlayingAudio}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
-        
+      <main className="flex-1 w-full max-w-[480px] mx-auto px-4 py-4">
         {loading ? (
-          <div className="flex flex-col items-center justify-center min-h-[50vh] text-slate-400 gap-3">
-            <div className="w-10 h-10 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-            <p className="text-sm font-medium">Cargando tu diario onírico...</p>
+          <div className="flex flex-col items-center justify-center min-h-[50vh] text-ink-muted gap-3">
+            <div className="w-7 h-7 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+            <p className="text-meta">Cargando sueños...</p>
           </div>
         ) : (
           <>
             {/* Feed View */}
             {activeTab === 'feed' && (
-              <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-200">
+              <div className="space-y-3">
+                {/* Draft Banner */}
+                {hasDraft && (
+                  <div className="bg-surface border border-accent rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-meta text-ink whitespace-nowrap">Borrador sin guardar</span>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenNewEditor()}
+                        className="text-meta font-semibold text-accent whitespace-nowrap"
+                      >
+                        Continuar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearDreamDraft();
+                          setHasDraft(false);
+                        }}
+                        className="text-meta text-ink-muted whitespace-nowrap"
+                      >
+                        Descartar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <FilterBar
                   searchQuery={searchQuery}
                   setSearchQuery={setSearchQuery}
@@ -227,43 +323,60 @@ export default function App() {
                   setSelectedYear={setSelectedYear}
                   sortBy={sortBy}
                   setSortBy={setSortBy}
-                  availableTags={availableTags}
                   availableYears={availableYears}
                   totalResults={filteredDreams.length}
+                  compactMode={compactMode}
+                  setCompactMode={setCompactMode}
                 />
 
                 {filteredDreams.length === 0 ? (
-                  <div className="glass-panel rounded-3xl p-8 sm:p-12 text-center text-slate-400 space-y-3">
-                    <Moon className="w-10 h-10 sm:w-12 sm:h-12 text-violet-400/50 mx-auto" />
-                    <div>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-200">No se encontraron sueños</h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Prueba ajustando los términos de búsqueda o los filtros.
+                  <div className="bg-surface border border-line rounded-xl p-8 text-center space-y-3">
+                    <div className="space-y-1">
+                      <h2 className="text-body font-semibold text-ink">No hay sueños</h2>
+                      <p className="text-meta text-ink-muted">
+                        Ajusta los filtros o registra tu primer sueño.
                       </p>
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleOpenNewEditor()}
-                      className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-md shadow-violet-900/40"
+                      className="h-10 px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-meta font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Registrar Nuevo Sueño</span>
+                      <span>Nuevo sueño</span>
                     </button>
                   </div>
                 ) : (
-                  <div className="space-y-3 sm:space-y-4">
-                    {filteredDreams.map((dream) => (
+                  <div className="space-y-2.5">
+                    {visibleDreams.map((dream) => (
                       <DreamCard
                         key={dream.id}
                         dream={dream}
                         privacyMode={privacyMode}
                         searchQuery={searchQuery}
-                        onSelectTag={(t) => setSelectedTag(t)}
+                        compactMode={compactMode}
+                        onSelectTag={(t) => setSelectedTag(cleanTagName(t))}
                         onEdit={handleEditDream}
-                        onDelete={handleDeleteDream}
+                        onDelete={handleRequestDeleteDream}
                         onToggleFavorite={handleToggleFavorite}
                         onTogglePin={handleTogglePin}
                       />
                     ))}
+
+                    {remainingCount > 0 && (
+                      <div className="pt-2 space-y-1.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                          className="w-full h-11 rounded-xl bg-surface border border-line hover:border-line-strong text-meta font-semibold text-ink transition-colors"
+                        >
+                          Cargar {Math.min(PAGE_SIZE, remainingCount)} más ({remainingCount} restantes)
+                        </button>
+                        <p className="text-meta font-mono text-ink-subtle">
+                          Mostrando {visibleDreams.length} de {filteredDreams.length}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -271,160 +384,76 @@ export default function App() {
 
             {/* Calendar View */}
             {activeTab === 'calendar' && (
-              <div className="animate-in fade-in duration-200">
-                <CalendarView
-                  dreams={dreams}
-                  privacyMode={privacyMode}
-                  onSelectTag={(t) => {
-                    setSelectedTag(t);
-                    setActiveTab('feed');
-                  }}
-                  onEdit={handleEditDream}
-                  onDelete={handleDeleteDream}
-                  onToggleFavorite={handleToggleFavorite}
-                  onTogglePin={handleTogglePin}
-                  onAddNewDreamWithDate={(dateStr) => handleOpenNewEditor(dateStr)}
-                />
-              </div>
+              <CalendarView
+                dreams={dreams}
+                privacyMode={privacyMode}
+                onSelectTag={handleSelectTagFromAnyView}
+                onEdit={handleEditDream}
+                onDelete={handleRequestDeleteDream}
+                onToggleFavorite={handleToggleFavorite}
+                onTogglePin={handleTogglePin}
+                onAddNewDreamWithDate={(dateStr) => handleOpenNewEditor(dateStr)}
+              />
             )}
 
             {/* Analytics View */}
             {activeTab === 'analytics' && (
-              <div className="animate-in fade-in duration-200">
-                <AnalyticsView
-                  dreams={dreams}
-                  onSelectTag={(t) => {
-                    setSelectedTag(t);
-                    setActiveTab('feed');
-                  }}
-                />
-              </div>
-            )}
-
-            {/* Lucid Exploration View (Mobile quick tab) */}
-            {activeTab === 'explore' && (
-              <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-200">
-                <div className="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-cyan-600/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center shrink-0">
-                      <Sparkles className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h2 className="text-lg sm:text-xl font-bold text-slate-100">Portal de Sueños Lúcidos</h2>
-                      <p className="text-xs text-slate-400">Herramientas y pruebas para expandir tu consciencia nocturna</p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                    <button
-                      onClick={() => setIsRealityCheckOpen(true)}
-                      className="p-4 rounded-2xl bg-night-900/80 hover:bg-night-800 border border-teal-500/30 text-left transition-all"
-                    >
-                      <h4 className="font-bold text-sm text-teal-300 mb-1">Pruebas de Realidad</h4>
-                      <p className="text-xs text-slate-400">Ejecuta el test de manos, texto y gravedad.</p>
-                    </button>
-
-                    <button
-                      onClick={() => setIsAmbientOpen(true)}
-                      className="p-4 rounded-2xl bg-night-900/80 hover:bg-night-800 border border-violet-500/30 text-left transition-all"
-                    >
-                      <h4 className="font-bold text-sm text-violet-300 mb-1">Ondas Binaurales Theta</h4>
-                      <p className="text-xs text-slate-400">Activa el generador de sonido para inducir el estado de vigilia-sueño.</p>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="glass-panel rounded-3xl p-5 sm:p-6">
-                  <h3 className="text-sm font-bold text-slate-200 mb-3">Tus Sueños Lúcidos Destacados</h3>
-                  <div className="space-y-3">
-                    {dreams
-                      .filter(d => d.dreamType === 'lucid' || (d.lucidity && d.lucidity >= 4))
-                      .slice(0, 5)
-                      .map(dream => (
-                        <DreamCard
-                          key={dream.id}
-                          dream={dream}
-                          privacyMode={privacyMode}
-                          onSelectTag={(t) => {
-                            setSelectedTag(t);
-                            setActiveTab('feed');
-                          }}
-                          onEdit={handleEditDream}
-                          onDelete={handleDeleteDream}
-                          onToggleFavorite={handleToggleFavorite}
-                          onTogglePin={handleTogglePin}
-                        />
-                      ))}
-                  </div>
-                </div>
-              </div>
+              <AnalyticsView
+                dreams={dreams}
+                onSelectTag={handleSelectTagFromAnyView}
+              />
             )}
           </>
         )}
-
       </main>
 
-      {/* Floating Audio Countdown Widget */}
-      <FloatingAudioWidget
-        isPlaying={isPlayingAudio}
-        onOpenModal={() => setIsAmbientOpen(true)}
-      />
+      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      {/* Floating Bottom Nav (Mobile) */}
-      <BottomNav
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        onOpenEditor={() => handleOpenNewEditor()}
-      />
+      {/* Delete Confirmation Dialog */}
+      {dreamToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-4"
+        >
+          <div className="w-full max-w-[440px] bg-surface border border-line-strong rounded-2xl p-5 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-body font-semibold text-ink">¿Eliminar sueño?</h2>
+              <p className="text-meta text-ink-muted">
+                Esta acción no se puede deshacer.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDreamToDelete(null)}
+                className="h-11 rounded-xl bg-elevated border border-line text-meta font-semibold text-ink"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteDream}
+                className="h-11 rounded-xl bg-danger-bg border border-danger-line text-meta font-semibold text-danger-ink"
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-      {/* Modales */}
-      <DreamEditorModal
-        isOpen={isEditorOpen}
-        onClose={() => setIsEditorOpen(false)}
-        onSave={handleSaveDream}
-        initialDream={editingDream}
-        initialDate={initialDateForEditor}
-        availableTags={availableTags}
-        availableCharacters={availableCharacters}
-      />
+      {/* Subtle Toast Feedback */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-elevated border border-line-strong text-meta font-medium text-ink whitespace-nowrap"
+        >
+          {toastMessage}
+        </div>
+      )}
 
-      <AmbientSoundModal
-        isOpen={isAmbientOpen}
-        onClose={() => setIsAmbientOpen(false)}
-        isPlaying={isPlayingAudio}
-        setIsPlaying={setIsPlayingAudio}
-      />
-
-      <RealityCheckModal
-        isOpen={isRealityCheckOpen}
-        onClose={() => setIsRealityCheckOpen(false)}
-      />
-
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        dreamCount={dreams.length}
-        onDataChanged={loadDreams}
-      />
-
-      <OnThisDayModal
-        isOpen={isFlashbackOpen}
-        onClose={() => setIsFlashbackOpen(false)}
-        dreams={dreams}
-        privacyMode={privacyMode}
-        onSelectTag={(t) => {
-          setSelectedTag(t);
-          setActiveTab('feed');
-        }}
-        onEdit={handleEditDream}
-        onDelete={handleDeleteDream}
-        onToggleFavorite={handleToggleFavorite}
-        onTogglePin={handleTogglePin}
-      />
-
-      {/* Notificación de actualización PWA */}
       <UpdatePrompt />
-
     </div>
   );
 }

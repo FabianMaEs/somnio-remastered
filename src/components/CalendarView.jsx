@@ -1,9 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Sparkles, Flame, Moon, Plus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { DreamCard } from './DreamCard';
-import { getMoonPhase } from '../services/moon';
 
-const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 
 export function CalendarView({
   dreams,
@@ -25,7 +24,6 @@ export function CalendarView({
   const [selectedDay, setSelectedDay] = useState(null);
   const detailsRef = useRef(null);
 
-  // Mapear sueños por fecha (formato YYYY-MM-DD)
   const dreamsByDate = useMemo(() => {
     const map = new Map();
     dreams.forEach((dream) => {
@@ -39,17 +37,15 @@ export function CalendarView({
     return map;
   }, [dreams]);
 
-  // Scroll to details when a day is selected
   useEffect(() => {
     if (selectedDay && detailsRef.current) {
       detailsRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [selectedDay]);
 
-  // Cálculo de racha (streak) de días con sueños
   const streakStats = useMemo(() => {
     if (dreams.length === 0) return { current: 0, max: 0 };
-    
+
     const uniqueDays = Array.from(dreamsByDate.keys()).sort();
     let maxStreak = 1;
     let tempStreak = 1;
@@ -90,214 +86,185 @@ export function CalendarView({
     setSelectedDay(null);
   };
 
-  const monthName = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  const rawMonthName = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  const monthName = rawMonthName.charAt(0).toUpperCase() + rawMonthName.slice(1);
 
   const selectedDateKey = selectedDay
     ? `${year}-${String(month + 1).padStart(2, '0')}-${String(selectedDay).padStart(2, '0')}`
     : null;
   const selectedDayDreams = selectedDateKey ? dreamsByDate.get(selectedDateKey) || [] : [];
-  const selectedDayMoon = selectedDay ? getMoonPhase(new Date(year, month, selectedDay)) : null;
 
   return (
-    <div className="space-y-5">
-      
-      {/* Top Banner & Streak */}
-      <div className="glass-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-violet-600/20 border border-violet-500/30 text-violet-300 flex items-center justify-center shrink-0">
-              <CalendarIcon className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-100 capitalize">{monthName}</h2>
-              <p className="text-[11px] text-slate-400">
-                Toca cualquier día para ver o registrar sueños
-              </p>
-            </div>
-          </div>
+    <div className="space-y-4">
+      {/* Month Header & Controls */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-title font-bold text-ink whitespace-nowrap">
+            {monthName}
+          </h1>
+          <span className="px-2.5 py-1 rounded-lg bg-surface border border-line text-meta font-mono text-ink-muted whitespace-nowrap">
+            Racha {streakStats.max}d
+          </span>
         </div>
 
-        {/* Month Navigation & Streak info */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-          <div className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold">
-            <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>Racha: {streakStats.max} d</span>
-          </div>
-
-          <div className="flex items-center gap-1 bg-night-900/90 p-1 rounded-xl border border-violet-900/40 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={handlePrevMonth}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Mes anterior"
+              className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-muted hover:text-ink flex items-center justify-center"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setCurrentDate(new Date())}
-              className="px-2 py-0.5 text-xs font-medium text-slate-300 hover:text-white"
+              type="button"
+              onClick={() => {
+                setCurrentDate(new Date());
+                setSelectedDay(null);
+              }}
+              className="h-9 px-3 rounded-lg bg-surface border border-line text-meta font-medium text-ink whitespace-nowrap"
             >
               Hoy
             </button>
             <button
+              type="button"
               onClick={handleNextMonth}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Mes siguiente"
+              className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-muted hover:text-ink flex items-center justify-center"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+
+          <span className="text-meta text-ink-subtle whitespace-nowrap">
+            Toca un día
+          </span>
         </div>
       </div>
 
-      {/* Calendar Grid */}
-      <div className="glass-panel rounded-3xl p-3 sm:p-5">
-        
-        {/* Weekday Headers */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-2 mb-2 text-center">
+      {/* Calendar Grid (No Moon Phases) */}
+      <div className="bg-surface border border-line rounded-xl p-3">
+        <div className="grid grid-cols-7 gap-1.5 mb-2 text-center">
           {WEEKDAYS.map((day, idx) => (
-            <div key={idx} className="text-[11px] sm:text-xs font-bold text-slate-400 py-1 uppercase tracking-wider">
+            <div key={idx} className="text-meta font-medium text-ink-subtle py-1">
               {day}
             </div>
           ))}
         </div>
 
-        {/* Day Cells Grid */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-2">
-          {/* Empty cells before first day */}
+        <div className="grid grid-cols-7 gap-1.5">
           {Array.from({ length: startingDayOfWeek }).map((_, idx) => (
-            <div key={`empty-${idx}`} className="h-14 sm:h-20 rounded-xl bg-night-950/20 border border-transparent opacity-20" />
+            <div key={`empty-${idx}`} className="h-12" />
           ))}
 
-          {/* Days of month */}
           {Array.from({ length: daysInMonth }).map((_, idx) => {
             const dayNum = idx + 1;
             const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
             const dayDreams = dreamsByDate.get(dateKey) || [];
             const hasDreams = dayDreams.length > 0;
             const isSelected = selectedDay === dayNum;
-            const hasLucid = dayDreams.some(d => d.dreamType === 'lucid' || (d.lucidity && d.lucidity >= 4));
-            const dayMoon = getMoonPhase(new Date(year, month, dayNum));
+            const hasLucid = dayDreams.some((d) => d.dreamType === 'lucid' || (d.lucidity && d.lucidity >= 4));
+            const dotCount = Math.min(dayDreams.length, 3);
 
             return (
               <button
                 key={dayNum}
+                type="button"
                 onClick={() => setSelectedDay(selectedDay === dayNum ? null : dayNum)}
-                className={`h-14 sm:h-20 rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between text-left transition-all relative overflow-hidden ${
+                className={`h-12 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors ${
                   isSelected
-                    ? 'ring-2 ring-violet-400 bg-violet-600/30 shadow-lg shadow-violet-600/30'
+                    ? 'bg-accent border-accent text-white'
                     : hasDreams
                     ? hasLucid
-                      ? 'bg-cyan-950/40 border border-cyan-500/50 hover:border-cyan-400'
-                      : 'bg-night-900/80 border border-violet-900/40 hover:border-violet-500/60'
-                    : 'bg-night-950/40 border border-slate-900 hover:border-slate-800 hover:bg-night-900/40'
+                      ? 'bg-lucid-bg border-lucid-line text-ink'
+                      : 'bg-elevated border-line-strong text-ink'
+                    : 'bg-canvas border-line text-ink-subtle'
                 }`}
               >
-                {/* Top: Day number & Moon */}
-                <div className="flex items-center justify-between w-full">
-                  <span className={`text-xs sm:text-sm font-bold ${
-                    isSelected ? 'text-white' : hasDreams ? 'text-slate-100' : 'text-slate-400'
-                  }`}>
-                    {dayNum}
-                  </span>
-                  <span className="text-[10px] sm:text-xs opacity-75 shrink-0" title={dayMoon.name}>
-                    {dayMoon.icon}
-                  </span>
-                </div>
+                <span className="text-meta font-mono font-semibold leading-none">{dayNum}</span>
 
-                {/* Bottom: Clean dream indicator without overflowing pill */}
-                <div className="flex items-center justify-between w-full mt-auto">
-                  {hasDreams ? (
-                    <span className={`inline-flex items-center justify-center text-[10px] sm:text-xs font-bold px-1.5 py-0.2 rounded-md ${
-                      hasLucid
-                        ? 'bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
-                        : 'bg-violet-600/40 text-violet-200 border border-violet-400/40'
-                    }`}>
-                      {dayDreams.length} <span className="hidden sm:inline ml-0.5">{dayDreams.length === 1 ? 'sueño' : 'sueños'}</span>
-                    </span>
-                  ) : (
-                    <span className="text-[9px] text-slate-600 opacity-0 group-hover:opacity-100">•</span>
-                  )}
-                  {hasLucid && <Sparkles className="w-2.5 h-2.5 text-cyan-400 shrink-0 hidden sm:block" />}
-                </div>
+                {hasDreams && (
+                  <span className="flex items-center gap-0.5">
+                    {Array.from({ length: dotCount }).map((_, dotIdx) => (
+                      <span
+                        key={dotIdx}
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isSelected
+                            ? 'bg-white'
+                            : hasLucid
+                            ? 'bg-lucid-ink'
+                            : 'bg-accent'
+                        }`}
+                      />
+                    ))}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Selected Day Details Drawer */}
+      {/* Selected Day Dreams */}
       {selectedDay && (
-        <div ref={detailsRef} className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4 animate-in fade-in slide-in-from-top-3 duration-200 border border-violet-500/30">
-          <div className="flex items-center justify-between border-b border-violet-900/40 pb-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-bold text-base sm:text-lg text-slate-100 capitalize">
-                {selectedDay} de {monthName}
-              </h3>
-              {selectedDayMoon && (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                  {selectedDayMoon.icon} {selectedDayMoon.name}
-                </span>
-              )}
-              <span className="text-xs px-2 py-0.5 rounded-full bg-violet-600/30 text-violet-200 border border-violet-500/40 font-semibold">
+        <section ref={detailsRef} className="space-y-3 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-body font-semibold text-ink truncate">
+                {selectedDay} de {rawMonthName}
+              </h2>
+              <span className="text-meta text-ink-muted whitespace-nowrap">
                 {selectedDayDreams.length} {selectedDayDreams.length === 1 ? 'sueño' : 'sueños'}
               </span>
             </div>
 
-            <button
-              onClick={() => setSelectedDay(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {selectedDayDreams.length === 0 ? (
-            <div className="py-8 text-center space-y-3">
-              <Moon className="w-10 h-10 text-slate-600 mx-auto" />
-              <p className="text-xs text-slate-400">No hay sueños registrados para este día.</p>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
+                type="button"
                 onClick={() => {
                   const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(selectedDay).padStart(2, '0')}`;
                   if (onAddNewDreamWithDate) onAddNewDreamWithDate(dateStr);
                 }}
-                className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-md shadow-violet-900/40 transition-all"
+                className="h-9 px-3 rounded-lg bg-accent text-white text-meta font-semibold inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>Registrar Sueño en este Día</span>
+                <span>Añadir</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedDay(null)}
+                aria-label="Cerrar día"
+                className="w-9 h-9 rounded-lg bg-surface border border-line text-ink-muted hover:text-ink flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  onClick={() => {
-                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(selectedDay).padStart(2, '0')}`;
-                    if (onAddNewDreamWithDate) onAddNewDreamWithDate(dateStr);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-violet-900/50 hover:bg-violet-800/60 border border-violet-700/50 text-violet-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Añadir otro sueño este día</span>
-                </button>
-              </div>
+          </div>
 
-              <div className="grid grid-cols-1 gap-4">
-                {selectedDayDreams.map((dream) => (
-                  <DreamCard
-                    key={dream.id}
-                    dream={dream}
-                    privacyMode={privacyMode}
-                    onSelectTag={onSelectTag}
-                    onEdit={onEdit}
-                    onDelete={onDelete}
-                    onToggleFavorite={onToggleFavorite}
-                    onTogglePin={onTogglePin}
-                  />
-                ))}
-              </div>
+          {selectedDayDreams.length === 0 ? (
+            <div className="bg-surface border border-line rounded-xl p-6 text-center">
+              <p className="text-meta text-ink-muted">No hay sueños registrados este día.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {selectedDayDreams.map((dream) => (
+                <DreamCard
+                  key={dream.id}
+                  dream={dream}
+                  privacyMode={privacyMode}
+                  onSelectTag={onSelectTag}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onToggleFavorite={onToggleFavorite}
+                  onTogglePin={onTogglePin}
+                />
+              ))}
             </div>
           )}
-        </div>
+        </section>
       )}
-
     </div>
   );
 }
