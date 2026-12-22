@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { FilterBar } from './components/FilterBar';
@@ -17,16 +17,17 @@ import { dbService, cleanTagName } from './services/db';
 import { Plus } from 'lucide-react';
 
 const PAGE_SIZE = 20;
+const TABS = ['feed', 'calendar', 'analytics'];
 
 export default function App() {
   const [dreams, setDreams] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'calendar' | 'analytics'
-  const [activePage, setActivePage] = useState('main'); // 'main' | 'editor' | 'settings' | 'flashback'
+  const [activeTab, setActiveTab] = useState('feed');
+  const [pageStack, setPageStack] = useState(['main']);
 
   // Filtros y vista del diario
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'lucid' | 'favorites' | 'pinned' | 'nightmare'
+  const [activeFilter, setActiveFilter] = useState('all');
   const [selectedTag, setSelectedTag] = useState(null);
   const [selectedYear, setSelectedYear] = useState(null);
   const [sortBy, setSortBy] = useState('newest');
@@ -36,12 +37,42 @@ export default function App() {
   // Privacidad
   const [privacyMode, setPrivacyMode] = useState(false);
 
-  // Editor state & draft indicator
+  // Editor, borrador y confirmación de borrado
   const [editingDream, setEditingDream] = useState(null);
   const [initialDateForEditor, setInitialDateForEditor] = useState(null);
   const [hasDraft, setHasDraft] = useState(() => Boolean(loadDreamDraft()));
   const [toastMessage, setToastMessage] = useState('');
   const [dreamToDelete, setDreamToDelete] = useState(null);
+
+  // Swipe horizontal estilo WhatsApp
+  const [dragOffset, setDragOffset] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const touchRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    direction: null, // 'horizontal' | 'vertical' | null
+    dx: 0
+  });
+
+  // Refs para sincronizar History API (botón atrás del sistema) y scroll infinito
+  const pageStackRef = useRef(pageStack);
+  const dreamToDeleteRef = useRef(dreamToDelete);
+  const editorBackHandlerRef = useRef(null);
+  const pendingPopRef = useRef(null);
+  const loadMoreRef = useRef(null);
+
+  useEffect(() => {
+    pageStackRef.current = pageStack;
+  }, [pageStack]);
+
+  useEffect(() => {
+    dreamToDeleteRef.current = dreamToDelete;
+  }, [dreamToDelete]);
+
+  const activePage = pageStack[pageStack.length - 1] || 'main';
+  const activeTabIndex = TABS.indexOf(activeTab);
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -49,6 +80,100 @@ export default function App() {
       setToastMessage((prev) => (prev === msg ? '' : prev));
     }, 2600);
   }, []);
+
+  // Inicializar estado base de History API y escuchar botón atrás del sistema (popstate)
+  useEffect(() => {
+    if (!window.history.state || typeof window.history.state.somnioDepth !== 'number') {
+      window.history.replaceState({ somnioDepth: 0, page: 'main' }, '');
+    }
+
+    const handlePopState = () => {
+      const pending = pendingPopRef.current;
+      pendingPopRef.current = null;
+
+      // 1. Si el modal de confirmar eliminación está abierto, cerrarlo primero
+      if (dreamToDeleteRef.current) {
+        setDreamToDelete(null);
+        return;
+      }
+
+      const currentStack = pageStackRef.current;
+      if (currentStack.length <= 1) {
+        return;
+      }
+
+      const topPage = currentStack[currentStack.length - 1];
+
+      // 2. Si estamos en el editor y no fue un cierre forzado (ej. Guardar / Descartar),
+      // ejecutar el guardián (auto-borrador en nuevo sueño o confirmar descarte en edición)
+      if (topPage === 'editor' && !pending?.force && editorBackHandlerRef.current) {
+        const result = editorBackHandlerRef.current();
+        if (result?.action === 'block') {
+          // Mantener el editor en el historial mientras el diálogo de descarte está abierto
+          window.history.pushState(
+            { somnioDepth: currentStack.length - 1, page: 'editor' },
+            ''
+          );
+          return;
+        }
+
+        const nextStack = currentStack.slice(0, -1);
+        setPageStack(nextStack);
+        setEditingDream(null);
+        setInitialDateForEditor(null);
+        setHasDraft(Boolean(loadDreamDraft()));
+        if (result?.savedAsDraft) {
+          showToast('Borrador guardado');
+        }
+        return;
+      }
+
+      // 3. Regresar normalmente a la página anterior de la pila
+      const nextStack = currentStack.slice(0, -1);
+      setPageStack(nextStack);
+
+      if (topPage === 'editor') {
+        setEditingDream(null);
+        setInitialDateForEditor(null);
+        setHasDraft(Boolean(loadDreamDraft()));
+        if (pending?.savedAsDraft) {
+          showToast('Borrador guardado');
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [showToast]);
+
+  const pushPage = useCallback((page) => {
+    setPageStack((prev) => {
+      const next = [...prev, page];
+      window.history.pushState({ somnioDepth: next.length - 1, page }, '');
+      return next;
+    });
+  }, []);
+
+  const popPage = useCallback(({ savedAsDraft = false, force = true } = {}) => {
+    const currentStack = pageStackRef.current;
+    if (currentStack.length <= 1) return;
+
+    if (window.history.state && window.history.state.somnioDepth > 0) {
+      pendingPopRef.current = { savedAsDraft, force };
+      window.history.back();
+    } else {
+      const topPage = currentStack[currentStack.length - 1];
+      setPageStack(currentStack.slice(0, -1));
+      if (topPage === 'editor') {
+        setEditingDream(null);
+        setInitialDateForEditor(null);
+        setHasDraft(Boolean(loadDreamDraft()));
+        if (savedAsDraft) {
+          showToast('Borrador guardado');
+        }
+      }
+    }
+  }, [showToast]);
 
   const loadDreams = useCallback(async () => {
     try {
@@ -156,30 +281,125 @@ export default function App() {
 
   const remainingCount = Math.max(filteredDreams.length - visibleCount, 0);
 
-  // Handlers
-  const handleOpenNewEditor = useCallback((customDate = null) => {
-    setEditingDream(null);
-    setInitialDateForEditor(typeof customDate === 'string' ? customDate : null);
-    setActivePage('editor');
+  // Carga automática de 20 en 20 al llegar al final (IntersectionObserver)
+  useEffect(() => {
+    if (activePage !== 'main' || activeTab !== 'feed' || remainingCount <= 0) {
+      return;
+    }
+
+    const sentinel = loadMoreRef.current;
+    if (!sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => prev + PAGE_SIZE);
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [activePage, activeTab, remainingCount, visibleCount]);
+
+  // Cambio de pestaña (scroll al inicio)
+  const handleSelectTab = useCallback((nextTab) => {
+    setActiveTab(nextTab);
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
-  const handleEditDream = useCallback((dream) => {
-    setEditingDream(dream);
-    setInitialDateForEditor(null);
-    setActivePage('editor');
-  }, []);
+  // Gestos táctiles horizontales (estilo WhatsApp)
+  const handleTouchStart = (e) => {
+    if (e.touches.length !== 1) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-  const handleBackFromEditor = useCallback(
-    ({ savedAsDraft = false } = {}) => {
-      setActivePage('main');
-      setEditingDream(null);
-      setInitialDateForEditor(null);
-      setHasDraft(Boolean(loadDreamDraft()));
-      if (savedAsDraft) {
-        showToast('Borrador guardado');
+    const touch = e.touches[0];
+    // Respetar el borde del sistema Android para gesto de retroceso nativo
+    if (touch.clientX < 18 || touch.clientX > window.innerWidth - 18) return;
+
+    touchRef.current = {
+      active: true,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: Date.now(),
+      direction: null,
+      dx: 0
+    };
+  };
+
+  const handleTouchMove = (e) => {
+    const state = touchRef.current;
+    if (!state.active || e.touches.length !== 1) return;
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - state.startX;
+    const dy = touch.clientY - state.startY;
+
+    if (!state.direction) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        state.direction = 'horizontal';
+        setIsDragging(true);
+      } else {
+        state.direction = 'vertical';
+        state.active = false;
+        return;
       }
+    }
+
+    if (state.direction === 'horizontal') {
+      const atStart = activeTabIndex === 0 && dx > 0;
+      const atEnd = activeTabIndex === TABS.length - 1 && dx < 0;
+      const adjustedDx = atStart || atEnd ? dx * 0.2 : dx;
+      state.dx = dx;
+      setDragOffset(adjustedDx);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const state = touchRef.current;
+    if (!state.active) return;
+
+    if (state.direction === 'horizontal') {
+      const elapsed = Math.max(Date.now() - state.startTime, 1);
+      const velocity = Math.abs(state.dx) / elapsed;
+      const shouldSwitch = Math.abs(state.dx) > 65 || (Math.abs(state.dx) > 30 && velocity > 0.35);
+
+      if (shouldSwitch) {
+        if (state.dx < 0 && activeTabIndex < TABS.length - 1) {
+          handleSelectTab(TABS[activeTabIndex + 1]);
+        } else if (state.dx > 0 && activeTabIndex > 0) {
+          handleSelectTab(TABS[activeTabIndex - 1]);
+        }
+      }
+    }
+
+    touchRef.current.active = false;
+    touchRef.current.direction = null;
+    touchRef.current.dx = 0;
+    setIsDragging(false);
+    setDragOffset(0);
+  };
+
+  // Handlers de navegación y CRUD
+  const handleOpenNewEditor = useCallback(
+    (customDate = null) => {
+      setEditingDream(null);
+      setInitialDateForEditor(typeof customDate === 'string' ? customDate : null);
+      pushPage('editor');
     },
-    [showToast]
+    [pushPage]
+  );
+
+  const handleEditDream = useCallback(
+    (dream) => {
+      setEditingDream(dream);
+      setInitialDateForEditor(null);
+      pushPage('editor');
+    },
+    [pushPage]
   );
 
   const handleSaveDream = useCallback(
@@ -194,12 +414,29 @@ export default function App() {
 
   const handleRequestDeleteDream = useCallback((id) => {
     setDreamToDelete(id);
+    window.history.pushState(
+      { somnioDepth: pageStackRef.current.length, modal: 'delete' },
+      ''
+    );
+  }, []);
+
+  const handleCancelDeleteDream = useCallback(() => {
+    if (window.history.state?.modal === 'delete') {
+      window.history.back();
+    } else {
+      setDreamToDelete(null);
+    }
   }, []);
 
   const handleConfirmDeleteDream = useCallback(async () => {
     if (!dreamToDelete) return;
-    await dbService.deleteDream(dreamToDelete);
-    setDreamToDelete(null);
+    const idToDelete = dreamToDelete;
+    if (window.history.state?.modal === 'delete') {
+      window.history.back();
+    } else {
+      setDreamToDelete(null);
+    }
+    await dbService.deleteDream(idToDelete);
     await loadDreams();
     showToast('Sueño eliminado');
   }, [dreamToDelete, loadDreams, showToast]);
@@ -220,17 +457,22 @@ export default function App() {
     [loadDreams]
   );
 
-  const handleSelectTagFromAnyView = useCallback((tag) => {
-    setSelectedTag(cleanTagName(tag));
-    setActiveTab('feed');
-  }, []);
+  const handleSelectTagFromAnyView = useCallback(
+    (tag) => {
+      setSelectedTag(cleanTagName(tag));
+      handleSelectTab('feed');
+    },
+    [handleSelectTab]
+  );
 
-  // Full-screen dedicated pages
+  // Render de páginas dedicadas (con soporte para botón Atrás del sistema)
   if (activePage === 'editor') {
     return (
       <DreamEditorPage
-        onBack={handleBackFromEditor}
+        onRequestBack={() => popPage({ force: false })}
+        onForceBack={({ savedAsDraft = false } = {}) => popPage({ savedAsDraft, force: true })}
         onSave={handleSaveDream}
+        backHandlerRef={editorBackHandlerRef}
         initialDream={editingDream}
         initialDate={initialDateForEditor}
         availableTags={availableTags}
@@ -242,7 +484,7 @@ export default function App() {
   if (activePage === 'settings') {
     return (
       <SettingsPage
-        onBack={() => setActivePage('main')}
+        onBack={() => popPage({ force: true })}
         dreamCount={dreams.length}
         onDataChanged={loadDreams}
       />
@@ -251,42 +493,92 @@ export default function App() {
 
   if (activePage === 'flashback') {
     return (
-      <OnThisDayPage
-        onBack={() => setActivePage('main')}
-        dreams={dreams}
-        privacyMode={privacyMode}
-        onSelectTag={handleSelectTagFromAnyView}
-        onEdit={handleEditDream}
-        onDelete={handleRequestDeleteDream}
-        onToggleFavorite={handleToggleFavorite}
-        onTogglePin={handleTogglePin}
-      />
+      <>
+        <OnThisDayPage
+          onBack={() => popPage({ force: true })}
+          dreams={dreams}
+          privacyMode={privacyMode}
+          onSelectTag={handleSelectTagFromAnyView}
+          onEdit={handleEditDream}
+          onDelete={handleRequestDeleteDream}
+          onToggleFavorite={handleToggleFavorite}
+          onTogglePin={handleTogglePin}
+        />
+
+        {dreamToDelete && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-4"
+          >
+            <div className="w-full max-w-[440px] bg-surface border border-line-strong rounded-2xl p-5 space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-body font-semibold text-ink">¿Eliminar sueño?</h2>
+                <p className="text-meta text-ink-muted">Esta acción no se puede deshacer.</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCancelDeleteDream}
+                  className="h-11 rounded-xl bg-elevated border border-line text-meta font-semibold text-ink"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteDream}
+                  className="h-11 rounded-xl bg-danger-bg border border-danger-line text-meta font-semibold text-danger-ink"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
   return (
     <div className="min-h-screen bg-canvas flex flex-col pb-20">
       <Header
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSelectTab}
         onOpenEditor={() => handleOpenNewEditor()}
-        onOpenSettings={() => setActivePage('settings')}
-        onOpenFlashback={() => setActivePage('flashback')}
+        onOpenSettings={() => pushPage('settings')}
+        onOpenFlashback={() => pushPage('flashback')}
         privacyMode={privacyMode}
         setPrivacyMode={setPrivacyMode}
       />
 
-      <main className="flex-1 w-full max-w-[480px] mx-auto px-4 py-4">
+      <main
+        className="flex-1 w-full max-w-[480px] mx-auto overflow-x-hidden touch-pan-y"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+      >
         {loading ? (
-          <div className="flex flex-col items-center justify-center min-h-[50vh] text-ink-muted gap-3">
+          <div className="flex flex-col items-center justify-center min-h-[50vh] text-ink-muted gap-3 px-4">
             <div className="w-7 h-7 border-2 border-accent border-t-transparent rounded-full animate-spin" />
             <p className="text-meta">Cargando sueños...</p>
           </div>
         ) : (
-          <>
-            {/* Feed View */}
-            {activeTab === 'feed' && (
+          <div
+            className={`flex w-full items-start ${
+              isDragging ? '' : 'transition-transform duration-200 ease-out'
+            }`}
+            style={{
+              transform: `translate3d(calc(-${activeTabIndex * 100}% + ${dragOffset}px), 0, 0)`
+            }}
+          >
+            {/* Slide 0: Diario (Feed) */}
+            <div
+              className={`w-full shrink-0 px-4 py-4 ${
+                activeTab !== 'feed' ? 'max-h-[calc(100vh-8rem)] overflow-hidden' : ''
+              }`}
+              aria-hidden={activeTab !== 'feed'}
+            >
               <div className="space-y-3">
-                {/* Draft Banner */}
                 {hasDraft && (
                   <div className="bg-surface border border-accent rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <span className="text-meta text-ink whitespace-nowrap">Borrador sin guardar</span>
@@ -363,27 +655,26 @@ export default function App() {
                       />
                     ))}
 
+                    {/* Sentinel para carga automática de 20 en 20 */}
                     {remainingCount > 0 && (
-                      <div className="pt-2 space-y-1.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                          className="w-full h-11 rounded-xl bg-surface border border-line hover:border-line-strong text-meta font-semibold text-ink transition-colors"
-                        >
-                          Cargar {Math.min(PAGE_SIZE, remainingCount)} más ({remainingCount} restantes)
-                        </button>
-                        <p className="text-meta font-mono text-ink-subtle">
-                          Mostrando {visibleDreams.length} de {filteredDreams.length}
-                        </p>
+                      <div ref={loadMoreRef} className="py-4 text-center">
+                        <span className="text-meta font-mono text-ink-subtle">
+                          Cargando más sueños...
+                        </span>
                       </div>
                     )}
                   </div>
                 )}
               </div>
-            )}
+            </div>
 
-            {/* Calendar View */}
-            {activeTab === 'calendar' && (
+            {/* Slide 1: Calendario */}
+            <div
+              className={`w-full shrink-0 px-4 py-4 ${
+                activeTab !== 'calendar' ? 'max-h-[calc(100vh-8rem)] overflow-hidden' : ''
+              }`}
+              aria-hidden={activeTab !== 'calendar'}
+            >
               <CalendarView
                 dreams={dreams}
                 privacyMode={privacyMode}
@@ -394,20 +685,25 @@ export default function App() {
                 onTogglePin={handleTogglePin}
                 onAddNewDreamWithDate={(dateStr) => handleOpenNewEditor(dateStr)}
               />
-            )}
+            </div>
 
-            {/* Analytics View */}
-            {activeTab === 'analytics' && (
+            {/* Slide 2: Analíticas */}
+            <div
+              className={`w-full shrink-0 px-4 py-4 ${
+                activeTab !== 'analytics' ? 'max-h-[calc(100vh-8rem)] overflow-hidden' : ''
+              }`}
+              aria-hidden={activeTab !== 'analytics'}
+            >
               <AnalyticsView
                 dreams={dreams}
                 onSelectTag={handleSelectTagFromAnyView}
               />
-            )}
-          </>
+            </div>
+          </div>
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <BottomNav activeTab={activeTab} setActiveTab={handleSelectTab} />
 
       {/* Delete Confirmation Dialog */}
       {dreamToDelete && (
@@ -426,7 +722,7 @@ export default function App() {
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setDreamToDelete(null)}
+                onClick={handleCancelDeleteDream}
                 className="h-11 rounded-xl bg-elevated border border-line text-meta font-semibold text-ink"
               >
                 Cancelar

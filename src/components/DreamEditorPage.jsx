@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ArrowLeft, Mic, MicOff, X, Plus, User } from 'lucide-react';
 import { DreamSpeechRecognition } from '../services/speech';
 import { extractHashtags, autoGenerateTitle, cleanTagName } from '../services/db';
@@ -90,6 +90,29 @@ function toLocalTimeInput(dateObj) {
   return `${hh}:${mm}`;
 }
 
+function parseListItems(raw = '', { capitalizeFirst = false } = {}) {
+  return String(raw)
+    .split(',')
+    .map((part) => {
+      const cleaned = part.trim().replace(/^[@#]+/, '').trim();
+      if (!cleaned) return '';
+      return capitalizeFirst
+        ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+        : cleaned;
+    })
+    .filter(Boolean);
+}
+
+function mergeUniqueCaseInsensitive(existing, incoming) {
+  const next = [...existing];
+  for (const item of incoming) {
+    if (!next.some((cur) => cur.toLowerCase() === item.toLowerCase())) {
+      next.push(item);
+    }
+  }
+  return next;
+}
+
 function serializeState(s) {
   return JSON.stringify({
     title: s.title,
@@ -106,8 +129,10 @@ function serializeState(s) {
 }
 
 export function DreamEditorPage({
-  onBack,
+  onRequestBack,
+  onForceBack,
   onSave,
+  backHandlerRef,
   initialDream = null,
   initialDate = null,
   availableTags = [],
@@ -170,8 +195,10 @@ export function DreamEditorPage({
   const [text, setText] = useState(initialValues.text);
   const [tags, setTags] = useState(initialValues.tags);
   const [tagInput, setTagInput] = useState('');
+  const [tagFocused, setTagFocused] = useState(false);
   const [characters, setCharacters] = useState(initialValues.characters);
   const [characterInput, setCharacterInput] = useState('');
+  const [characterFocused, setCharacterFocused] = useState(false);
   const [lucidity, setLucidity] = useState(initialValues.lucidity);
   const [clarity, setClarity] = useState(initialValues.clarity);
   const [mood, setMood] = useState(initialValues.mood);
@@ -183,18 +210,18 @@ export function DreamEditorPage({
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingError, setRecordingError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
   const initialSnapshotRef = useRef(serializeState(initialValues));
+  const savedRef = useRef(false);
   const speechRef = useRef(null);
   const baseTextRef = useRef('');
   const finalSpokenRef = useRef('');
 
-  // Scroll to top when opening the page
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
-  // Setup Web Speech API
   useEffect(() => {
     speechRef.current = new DreamSpeechRecognition(
       (accumulatedFinal, currentInterim) => {
@@ -225,12 +252,22 @@ export function DreamEditorPage({
     };
   }, []);
 
+  const effectiveCharacters = useMemo(() => {
+    const pending = parseListItems(characterInput, { capitalizeFirst: true });
+    return mergeUniqueCaseInsensitive(characters, pending);
+  }, [characters, characterInput]);
+
+  const effectiveTags = useMemo(() => {
+    const pending = parseListItems(tagInput, { capitalizeFirst: false });
+    return mergeUniqueCaseInsensitive(tags, pending);
+  }, [tags, tagInput]);
+
   const currentPayload = useMemo(
     () => ({
       title,
       text,
-      tags,
-      characters,
+      tags: effectiveTags,
+      characters: effectiveCharacters,
       lucidity,
       clarity,
       mood,
@@ -238,24 +275,63 @@ export function DreamEditorPage({
       dateStr,
       timeStr
     }),
-    [title, text, tags, characters, lucidity, clarity, mood, dreamType, dateStr, timeStr]
+    [title, text, effectiveTags, effectiveCharacters, lucidity, clarity, mood, dreamType, dateStr, timeStr]
   );
 
   const hasNewContent = Boolean(
-    title.trim() || text.trim() || tags.length > 0 || characters.length > 0
+    title.trim() ||
+    text.trim() ||
+    effectiveTags.length > 0 ||
+    effectiveCharacters.length > 0
   );
 
   const isDirty = serializeState(currentPayload) !== initialSnapshotRef.current;
 
   // Auto-save draft for NEW dreams
   useEffect(() => {
-    if (isEditing) return;
+    if (isEditing || savedRef.current) return;
     if (hasNewContent) {
       saveDreamDraft(currentPayload);
     } else {
       clearDreamDraft();
     }
   }, [isEditing, hasNewContent, currentPayload]);
+
+  // Register handler for system Back button (popstate)
+  useEffect(() => {
+    if (!backHandlerRef) return;
+    backHandlerRef.current = () => {
+      if (showDiscardConfirm) {
+        setShowDiscardConfirm(false);
+        return { action: 'block' };
+      }
+
+      if (isRecording && speechRef.current) {
+        speechRef.current.stop();
+      }
+
+      if (isEditing) {
+        if (isDirty) {
+          setShowDiscardConfirm(true);
+          return { action: 'block' };
+        }
+        return { action: 'allow', savedAsDraft: false };
+      }
+
+      if (hasNewContent) {
+        saveDreamDraft(currentPayload);
+        return { action: 'allow', savedAsDraft: true };
+      }
+      clearDreamDraft();
+      return { action: 'allow', savedAsDraft: false };
+    };
+
+    return () => {
+      if (backHandlerRef) {
+        backHandlerRef.current = null;
+      }
+    };
+  }, [backHandlerRef, showDiscardConfirm, isRecording, isEditing, isDirty, hasNewContent, currentPayload]);
 
   const toggleRecording = () => {
     if (!isRecording) {
@@ -267,32 +343,77 @@ export function DreamEditorPage({
     }
   };
 
-  const handleAddCharacter = (raw) => {
-    const clean = raw.trim().replace(/^[@#]+/, '');
-    if (clean) {
-      const formatted = clean.charAt(0).toUpperCase() + clean.slice(1);
-      if (!characters.some((c) => c.toLowerCase() === formatted.toLowerCase())) {
-        setCharacters([...characters, formatted]);
-      }
+  const addCharactersFromText = useCallback((raw) => {
+    const items = parseListItems(raw, { capitalizeFirst: true });
+    if (items.length > 0) {
+      setCharacters((prev) => mergeUniqueCaseInsensitive(prev, items));
     }
     setCharacterInput('');
+  }, []);
+
+  const handleCharacterInputChange = (e) => {
+    const val = e.target.value;
+    if (val.includes(',')) {
+      const parts = val.split(',');
+      const tail = parts.pop() || '';
+      const committed = parseListItems(parts.join(','), { capitalizeFirst: true });
+      if (committed.length > 0) {
+        setCharacters((prev) => mergeUniqueCaseInsensitive(prev, committed));
+      }
+      setCharacterInput(tail.trimStart());
+    } else {
+      setCharacterInput(val);
+    }
   };
 
   const handleRemoveCharacter = (name) => {
-    setCharacters(characters.filter((c) => c !== name));
+    setCharacters((prev) => prev.filter((c) => c !== name));
   };
 
-  const handleAddTag = (raw) => {
-    const clean = cleanTagName(raw);
-    if (clean && !tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      setTags([...tags, clean]);
+  const addTagsFromText = useCallback((raw) => {
+    const items = parseListItems(raw, { capitalizeFirst: false });
+    if (items.length > 0) {
+      setTags((prev) => mergeUniqueCaseInsensitive(prev, items));
     }
     setTagInput('');
+  }, []);
+
+  const handleTagInputChange = (e) => {
+    const val = e.target.value;
+    if (val.includes(',')) {
+      const parts = val.split(',');
+      const tail = parts.pop() || '';
+      const committed = parseListItems(parts.join(','), { capitalizeFirst: false });
+      if (committed.length > 0) {
+        setTags((prev) => mergeUniqueCaseInsensitive(prev, committed));
+      }
+      setTagInput(tail.trimStart());
+    } else {
+      setTagInput(val);
+    }
   };
 
   const handleRemoveTag = (tag) => {
-    setTags(tags.filter((t) => t !== tag));
+    setTags((prev) => prev.filter((t) => t !== tag));
   };
+
+  const characterSuggestions = useMemo(() => {
+    const q = characterInput.trim().toLowerCase();
+    return availableCharacters
+      .filter((c) => !characters.some((sel) => sel.toLowerCase() === c.toLowerCase()))
+      .filter((c) => (!q ? true : c.toLowerCase().includes(q)))
+      .slice(0, 6);
+  }, [availableCharacters, characters, characterInput]);
+
+  const tagSuggestions = useMemo(() => {
+    const q = cleanTagName(tagInput).toLowerCase();
+    return availableTags
+      .map(cleanTagName)
+      .filter(Boolean)
+      .filter((t) => !tags.some((sel) => sel.toLowerCase() === t.toLowerCase()))
+      .filter((t) => (!q ? true : t.toLowerCase().includes(q)))
+      .slice(0, 6);
+  }, [availableTags, tags, tagInput]);
 
   const handleDiscardDraft = () => {
     clearDreamDraft();
@@ -300,7 +421,9 @@ export function DreamEditorPage({
     setTitle('');
     setText('');
     setTags([]);
+    setTagInput('');
     setCharacters([]);
+    setCharacterInput('');
     setLucidity(1);
     setClarity(3);
     setMood('neutral');
@@ -320,60 +443,75 @@ export function DreamEditorPage({
         setShowDiscardConfirm(true);
         return;
       }
-      onBack({ savedAsDraft: false });
+      onForceBack({ savedAsDraft: false });
       return;
     }
 
-    // New dream: auto-keep draft if there is content
     if (hasNewContent) {
       saveDreamDraft(currentPayload);
-      onBack({ savedAsDraft: true });
+      onForceBack({ savedAsDraft: true });
     } else {
       clearDreamDraft();
-      onBack({ savedAsDraft: false });
+      onForceBack({ savedAsDraft: false });
     }
   };
 
   const detectedTags = extractHashtags(text);
-  const canSave = Boolean(text.trim() || title.trim());
+  const canSave = Boolean((text.trim() || title.trim()) && !isSaving);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!canSave) return;
 
-    if (isRecording && speechRef.current) {
-      speechRef.current.stop();
+    setIsSaving(true);
+    try {
+      if (isRecording && speechRef.current) {
+        speechRef.current.stop();
+      }
+
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const [hh, mm] = (timeStr || '08:00').split(':').map(Number);
+      const dreamDate = new Date(y, m - 1, d, hh, mm);
+      const timestamp = Math.floor(dreamDate.getTime() / 1000);
+
+      const cleanFinalText = text.replace(/\s*\[.*?\]\s*$/, '').trim();
+      const finalTitle = title.trim() || autoGenerateTitle(cleanFinalText);
+
+      // Incluir automáticamente cualquier texto pendiente escrito en los campos de personas/etiquetas
+      const finalTags = mergeUniqueCaseInsensitive(
+        effectiveTags.map(cleanTagName).filter(Boolean),
+        detectedTags.map(cleanTagName).filter(Boolean)
+      );
+      const finalCharacters = [...effectiveCharacters];
+
+      const dreamData = {
+        id: initialDream?.id,
+        title: finalTitle,
+        text: cleanFinalText,
+        tags: finalTags,
+        characters: finalCharacters,
+        lucidity: Number(lucidity),
+        clarity: Number(clarity),
+        mood,
+        dreamType,
+        timestamp,
+        favorite: initialDream?.favorite || false,
+        pinned: initialDream?.pinned || false
+      };
+
+      savedRef.current = true;
+      if (!isEditing) {
+        clearDreamDraft();
+      }
+
+      await onSave(dreamData);
+      onForceBack({ savedAsDraft: false });
+    } catch (err) {
+      savedRef.current = false;
+      console.error('Error al guardar sueño:', err);
+    } finally {
+      setIsSaving(false);
     }
-
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const [hh, mm] = (timeStr || '08:00').split(':').map(Number);
-    const dreamDate = new Date(y, m - 1, d, hh, mm);
-    const timestamp = Math.floor(dreamDate.getTime() / 1000);
-
-    const cleanFinalText = text.replace(/\s*\[.*?\]\s*$/, '').trim();
-    const finalTitle = title.trim() || autoGenerateTitle(cleanFinalText);
-
-    const dreamData = {
-      id: initialDream?.id,
-      title: finalTitle,
-      text: cleanFinalText,
-      tags: Array.from(new Set([...tags, ...detectedTags].map(cleanTagName).filter(Boolean))),
-      characters: Array.from(new Set(characters)),
-      lucidity: Number(lucidity),
-      clarity: Number(clarity),
-      mood,
-      dreamType,
-      timestamp,
-      favorite: initialDream?.favorite || false,
-      pinned: initialDream?.pinned || false
-    };
-
-    if (!isEditing) {
-      clearDreamDraft();
-    }
-
-    onSave(dreamData);
-    onBack({ savedAsDraft: false });
   };
 
   return (
@@ -568,7 +706,6 @@ export function DreamEditorPage({
 
           {/* Lucidez y Claridad */}
           <div className="space-y-4 pt-2 border-t border-line">
-            {/* Lucidez */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-meta font-medium text-ink-muted whitespace-nowrap">Lucidez</span>
@@ -594,7 +731,6 @@ export function DreamEditorPage({
               </div>
             </div>
 
-            {/* Claridad */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-meta font-medium text-ink-muted whitespace-nowrap">Claridad</span>
@@ -626,37 +762,53 @@ export function DreamEditorPage({
             <label htmlFor="dream-characters" className="block text-meta font-medium text-ink-muted">
               Personas
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full">
               <input
                 id="dream-characters"
-                list="characters-dataset"
                 type="text"
+                enterKeyHint="done"
+                autoComplete="off"
                 value={characterInput}
-                onChange={(e) => setCharacterInput(e.target.value)}
+                onFocus={() => setCharacterFocused(true)}
+                onBlur={() => setCharacterFocused(false)}
+                onChange={handleCharacterInputChange}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ',') {
+                  if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleAddCharacter(characterInput);
+                    addCharactersFromText(characterInput);
                   }
                 }}
                 placeholder="Ej. Daniela, Carlos"
-                className="flex-1 h-11 bg-surface border border-line focus:border-accent rounded-xl px-3.5 text-body text-ink placeholder:text-ink-subtle outline-none"
+                className="min-w-0 flex-1 w-full h-11 bg-surface border border-line focus:border-accent rounded-xl px-3.5 text-body text-ink placeholder:text-ink-subtle outline-none"
               />
-              <datalist id="characters-dataset">
-                {availableCharacters.map((char) => (
-                  <option key={char} value={char} />
-                ))}
-              </datalist>
               <button
                 type="button"
-                onClick={() => handleAddCharacter(characterInput)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => addCharactersFromText(characterInput)}
                 aria-label="Añadir persona"
-                className="h-11 px-3.5 rounded-xl bg-elevated border border-line text-meta font-medium text-ink inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="h-11 px-3.5 rounded-xl bg-elevated border border-line active:bg-accent active:border-accent text-meta font-medium text-ink inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 shrink-0" />
                 <span>Añadir</span>
               </button>
             </div>
+
+            {(characterFocused || characterInput.trim().length > 0) && characterSuggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {characterSuggestions.map((char) => (
+                  <button
+                    key={char}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => addCharactersFromText(char)}
+                    className="px-2.5 py-1 rounded-lg bg-surface border border-line text-meta text-ink-muted hover:text-ink inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>{char}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {characters.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -681,42 +833,58 @@ export function DreamEditorPage({
             )}
           </div>
 
-          {/* Etiquetas */}
+          {/* Etiquetas y lugares */}
           <div className="space-y-2">
             <label htmlFor="dream-tags" className="block text-meta font-medium text-ink-muted">
               Etiquetas y lugares
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full">
               <input
                 id="dream-tags"
-                list="tags-dataset"
                 type="text"
+                enterKeyHint="done"
+                autoComplete="off"
                 value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
+                onFocus={() => setTagFocused(true)}
+                onBlur={() => setTagFocused(false)}
+                onChange={handleTagInputChange}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ',') {
+                  if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleAddTag(tagInput);
+                    addTagsFromText(tagInput);
                   }
                 }}
                 placeholder="Ej. Casa, Escuela, Volar"
-                className="flex-1 h-11 bg-surface border border-line focus:border-accent rounded-xl px-3.5 text-body text-ink placeholder:text-ink-subtle outline-none"
+                className="min-w-0 flex-1 w-full h-11 bg-surface border border-line focus:border-accent rounded-xl px-3.5 text-body text-ink placeholder:text-ink-subtle outline-none"
               />
-              <datalist id="tags-dataset">
-                {availableTags.map((t) => (
-                  <option key={t} value={cleanTagName(t)} />
-                ))}
-              </datalist>
               <button
                 type="button"
-                onClick={() => handleAddTag(tagInput)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => addTagsFromText(tagInput)}
                 aria-label="Añadir etiqueta"
-                className="h-11 px-3.5 rounded-xl bg-elevated border border-line text-meta font-medium text-ink inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="h-11 px-3.5 rounded-xl bg-elevated border border-line active:bg-accent active:border-accent text-meta font-medium text-ink inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 shrink-0" />
                 <span>Añadir</span>
               </button>
             </div>
+
+            {(tagFocused || tagInput.trim().length > 0) && tagSuggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {tagSuggestions.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => addTagsFromText(t)}
+                    className="px-2.5 py-1 rounded-lg bg-surface border border-line text-meta text-ink-muted hover:text-ink inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>{t}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {tags.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -780,7 +948,7 @@ export function DreamEditorPage({
                 type="button"
                 onClick={() => {
                   setShowDiscardConfirm(false);
-                  onBack({ savedAsDraft: false });
+                  onForceBack({ savedAsDraft: false });
                 }}
                 className="h-11 rounded-xl bg-danger-bg border border-danger-line text-meta font-semibold text-danger-ink whitespace-nowrap"
               >

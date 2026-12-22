@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from 'react';
-import { Pin, Heart, Edit3, Trash2, Copy, Check, Eye, EyeOff, User, ChevronDown, ChevronUp } from 'lucide-react';
+import { Pin, Heart, Edit3, Trash2, Eye, EyeOff, User, ChevronDown, ChevronUp } from 'lucide-react';
 
 const MOOD_LABELS = {
   euphoric: 'Eufórico',
@@ -23,20 +23,34 @@ const TYPE_MAP = {
   premonitory: { label: 'Premonitorio', className: 'bg-lucid-bg text-lucid-ink border-lucid-line' }
 };
 
+const LUCIDITY_TEXT = {
+  1: 'Inconsciente',
+  2: 'Sospecha leve',
+  3: 'Consciente',
+  4: 'Control parcial',
+  5: 'Control total'
+};
+
+const CLARITY_TEXT = {
+  1: 'borroso',
+  2: 'fragmentado',
+  3: 'normal',
+  4: 'nítido',
+  5: 'hiperrealista'
+};
+
 function getTextPreview(text = '', maxWords = 20) {
   const trimmed = text.trim();
   if (!trimmed) {
-    return { preview: '', isTruncated: false, wordCount: 0 };
+    return { preview: '', isTruncated: false };
   }
   const words = trimmed.split(/\s+/);
-  const wordCount = words.length;
-  if (wordCount <= maxWords) {
-    return { preview: trimmed, isTruncated: false, wordCount };
+  if (words.length <= maxWords) {
+    return { preview: trimmed, isTruncated: false };
   }
   return {
     preview: words.slice(0, maxWords).join(' ') + '...',
-    isTruncated: true,
-    wordCount
+    isTruncated: true
   };
 }
 
@@ -51,7 +65,6 @@ export const DreamCard = memo(function DreamCard({
   onToggleFavorite,
   onTogglePin
 }) {
-  const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isRevealed, setIsRevealed] = useState(!privacyMode);
 
@@ -74,21 +87,16 @@ export const DreamCard = memo(function DreamCard({
     minute: '2-digit'
   });
 
-  const { preview, isTruncated, wordCount } = getTextPreview(dream.text, 20);
+  const { preview, isTruncated } = getTextPreview(dream.text, 20);
   const textToShow = expanded ? dream.text : preview;
 
   const typeInfo = TYPE_MAP[dream.dreamType] || TYPE_MAP.normal;
-  const moodLabel = MOOD_LABELS[dream.mood] || 'Neutral';
-  const isCurrentlyBlurred = privacyMode && !isRevealed;
+  const moodLabel = dream.mood && dream.mood !== 'neutral' ? MOOD_LABELS[dream.mood] : null;
+  const lucidityVal = Math.min(5, Math.max(1, Number(dream.lucidity) || 1));
+  const clarityVal = Math.min(5, Math.max(1, Number(dream.clarity) || 3));
+  const qualityText = `${LUCIDITY_TEXT[lucidityVal]} ${CLARITY_TEXT[clarityVal]}`;
 
-  const handleCopy = (e) => {
-    e.stopPropagation();
-    const tagList = (dream.tags || []).map((t) => t.replace(/^#+/, '')).join(', ');
-    const textToCopy = `${dream.title}\n${formattedDate} ${formattedTime}\n\n${dream.text}${tagList ? `\n\nEtiquetas: ${tagList}` : ''}`;
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
+  const isCurrentlyBlurred = privacyMode && !isRevealed;
 
   const renderHighlightedText = (text) => {
     if (!searchQuery || !searchQuery.trim() || !text) {
@@ -108,7 +116,6 @@ export const DreamCard = memo(function DreamCard({
     );
   };
 
-  // Compact mode: show only date + title until user taps to expand
   if (compactMode && !expanded) {
     return (
       <article
@@ -141,7 +148,7 @@ export const DreamCard = memo(function DreamCard({
         dream.pinned ? 'border-accent' : 'border-line'
       }`}
     >
-      {/* Top Meta & Actions */}
+      {/* Top Meta & Actions (sin botón copiar) */}
       <div className="flex items-center justify-between gap-2">
         <span className="text-meta font-mono text-ink-muted whitespace-nowrap">
           {formattedDate} · {formattedTime}
@@ -168,15 +175,6 @@ export const DreamCard = memo(function DreamCard({
             }`}
           >
             <Heart className={`w-4 h-4 ${dream.favorite ? 'fill-danger-ink' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCopy}
-            aria-label="Copiar sueño"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-subtle hover:text-ink transition-colors"
-          >
-            {copied ? <Check className="w-4 h-4 text-lucid-ink" /> : <Copy className="w-4 h-4" />}
           </button>
 
           <button
@@ -249,29 +247,19 @@ export const DreamCard = memo(function DreamCard({
         </div>
       )}
 
-      {/* Metadata Row (No Moon, No Emojis) */}
-      <div className="mt-3 pt-2.5 border-t border-line flex items-center justify-between gap-2 flex-wrap">
+      {/* Card Footer: flex column -> (1) etiquetas, lugares, personas; (2) lucidez y claridad en texto */}
+      <div className="mt-3 pt-2.5 border-t border-line flex flex-col gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className={`px-2 py-0.5 rounded-md border text-meta font-medium whitespace-nowrap ${typeInfo.className}`}>
             {typeInfo.label}
           </span>
-          {dream.mood && dream.mood !== 'neutral' && MOOD_LABELS[dream.mood] && (
+
+          {moodLabel && (
             <span className="px-2 py-0.5 rounded-md bg-elevated border border-line text-meta text-ink-muted whitespace-nowrap">
               {moodLabel}
             </span>
           )}
-        </div>
 
-        <div className="flex items-center gap-2.5 text-meta font-mono text-ink-subtle whitespace-nowrap">
-          <span>Luc {dream.lucidity || 1}/5</span>
-          <span>Cla {dream.clarity || 3}/5</span>
-          <span>{wordCount} pal</span>
-        </div>
-      </div>
-
-      {/* Characters & Tags (Without # prefix) */}
-      {((dream.characters && dream.characters.length > 0) || (dream.tags && dream.tags.length > 0)) && (
-        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
           {(dream.characters || []).map((char, idx) => (
             <button
               key={`char-${idx}`}
@@ -298,7 +286,11 @@ export const DreamCard = memo(function DreamCard({
             );
           })}
         </div>
-      )}
+
+        <div className="text-meta text-ink-subtle">
+          {qualityText}
+        </div>
+      </div>
     </article>
   );
 });
